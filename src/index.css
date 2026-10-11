@@ -1,0 +1,211 @@
+@import "tailwindcss";
+
+@theme {
+  /* Inverted Zinc Palette for modern clean light theme */
+  --color-zinc-50: #020617;
+  --color-zinc-100: #0f172a;
+  --color-zinc-200: #1e293b;
+  --color-zinc-300: #334155;
+  --color-zinc-400: #475569;
+  --color-zinc-500: #64748b;
+  --color-zinc-600: #94a3b8;
+  --color-zinc-700: #cbd5e1;
+  --color-zinc-750: #d8e2ec;
+  --color-zinc-800: #e2e8f0;
+  --color-zinc-850: #f1f5f9;
+  --color-zinc-900: #ffffff;
+  --color-zinc-950: #f8fafc;
+
+  /* Darkened accent text shades (600/700 equivalents) for high contrast on light backgrounds */
+  --color-emerald-400: #059669;
+  --color-emerald-300: #047857;
+  --color-emerald-800: #a7f3d0;
+  --color-emerald-900: #d1fae5;
+  --color-emerald-950: #ecfdf5;
+
+  --color-amber-400: #d97706;
+  --color-amber-300: #b45309;
+  --color-amber-800: #fde68a;
+  --color-amber-900: #fef3c7;
+  --color-amber-950: #fffbeb;
+
+  --color-blue-400: #2563eb;
+  --color-blue-300: #1d4ed8;
+  --color-blue-800: #bfdbfe;
+  --color-blue-900: #dbeafe;
+  --color-blue-950: #eff6ff;
+
+  --color-rose-400: #e11d48;
+  --color-rose-300: #be123c;
+  --color-rose-800: #fecdd3;
+  --color-rose-900: #ffe4e6;
+  --color-rose-950: #fff1f2;
+
+  --color-indigo-400: #4f46e5;
+  --color-indigo-300: #4338ca;
+  --color-indigo-800: #c7d2fe;
+  --color-indigo-900: #e0e7ff;
+  --color-indigo-950: #eef2ff;
+
+  --color-purple-400: #9333ea;
+  --color-purple-300: #7e22ce;
+  --color-purple-800: #e9d5ff;
+  --color-purple-900: #f3e8ff;
+  --color-purple-950: #faf5ff;
+
+  --color-teal-400: #0d9488;
+  --color-teal-300: #0f766e;
+  --color-teal-800: #99f6e4;
+  --color-teal-900: #ccfbf1;
+  --color-teal-950: #f0fdfa;
+}
+
+@layer base {
+  body {
+    font-family: 'Plus Jakarta Sans', system-ui, -apple-system, sans-serif;
+    user-select: none;
+    -webkit-user-select: none;
+    background-color: #f8fafc;
+    color: #0f172a;
+  }
+  
+  .font-mono {
+    font-family: 'JetBrains Mono', monospace;
+  }
+
+  .font-display {
+    font-family: 'Chakra Petch', sans-serif;
+  }
+}
+
+/* Light theme headings & text on light surfaces */
+h1.text-white,
+h2.text-white,
+h3.text-white,
+h4.text-white,
+h5.text-white,
+h6.text-white,
+strong.text-white,
+.font-display.text-white,
+input.text-white,
+textarea.text-white,
+select.text-white,
+span.text-white,
+div.text-white,
+p.text-white,
+label.text-white,
+button.bg-zinc-800.text-white,
+button.bg-zinc-900.text-white,
+button.bg-zinc-950.text-white {
+  color: #0f172a !important;
+}
+
+/* Hover text-white on light surfaces becomes dark */
+button:not([class*="bg-rose-"]):not([class*="bg-indigo-"]):hover.hover\:text-white,
+.hover\:text-white:hover:not([class*="bg-rose-"]):not([class*="bg-indigo-"]) {
+  color: #0f172a;
+}
+
+/* Exceptions: white text on colored buttons/badges must stay crisp white */
+:is(.bg-rose-500, .bg-rose-600, .bg-rose-700, .bg-indigo-500, .bg-indigo-600, .bg-indigo-700, [class*="bg-rose-"], [class*="bg-indigo-"], [class*="bg-blue-6"], [class*="bg-purple-6"]).text-white,
+:is(.bg-rose-500, .bg-rose-600, .bg-rose-700, .bg-indigo-500, .bg-indigo-600, .bg-indigo-700, [class*="bg-rose-"], [class*="bg-indigo-"], [class*="bg-blue-6"], [class*="bg-purple-6"]) .text-white,
+:is(.bg-rose-500, .bg-rose-600, .bg-rose-700, .bg-indigo-500, .bg-indigo-600, .bg-indigo-700, [class*="bg-rose-"], [class*="bg-indigo-"], [class*="bg-blue-6"], [class*="bg-purple-6"]) span.text-white {
+  color: #ffffff !important;
+}
+
+/* Emerald buttons & elements: text-zinc-950 and text-black must stay dark */
+.bg-emerald-400.text-zinc-950,
+.bg-emerald-500.text-zinc-950,
+.bg-emerald-600.text-zinc-950,
+.bg-emerald-400.text-black,
+.bg-emerald-500.text-black,
+.bg-emerald-600.text-black,
+[class*="bg-emerald-4"].text-zinc-950,
+[class*="bg-emerald-5"].text-zinc-950,
+[class*="bg-emerald-4"].text-black,
+[class*="bg-emerald-5"].text-black,
+[class*="bg-emerald-4"] .text-zinc-950,
+[class*="bg-emerald-5"] .text-zinc-950,
+[class*="bg-emerald-4"] .text-black,
+[class*="bg-emerald-5"] .text-black,
+.active\:text-zinc-950:active,
+.hover\:text-zinc-950:hover,
+.group:hover .group-hover\:text-zinc-950 {
+  color: #020617 !important;
+}
+
+/* Custom scrollbars for POS touch screens - Light Theme */
+::-webkit-scrollbar {
+  width: 6px;
+  height: 6px;
+}
+
+::-webkit-scrollbar-track {
+  background: #f1f5f9;
+}
+
+::-webkit-scrollbar-thumb {
+  background: #cbd5e1;
+  border-radius: 9999px;
+}
+
+::-webkit-scrollbar-thumb:hover {
+  background: #94a3b8;
+}
+
+/* Thermal Printer Layout Styles */
+@media screen {
+  .print-only {
+    display: none !important;
+  }
+}
+
+@media print {
+  html, body {
+    background: #ffffff !important;
+    color: #000000 !important;
+    margin: 0 !important;
+    padding: 0 !important;
+    font-family: 'JetBrains Mono', 'Courier New', Courier, monospace !important;
+    -webkit-print-color-adjust: exact;
+    print-color-adjust: exact;
+  }
+
+  /* Hide everything on screen except print container */
+  body * {
+    visibility: hidden;
+  }
+
+  #thermal-print-area, #thermal-print-area * {
+    visibility: visible;
+  }
+
+  #thermal-print-area {
+    position: absolute;
+    left: 0;
+    top: 0;
+    width: 100%;
+    margin: 0;
+    padding: 0;
+    background: #ffffff;
+    color: #000000;
+  }
+
+  .no-print {
+    display: none !important;
+  }
+
+  .print-only {
+    display: block !important;
+  }
+
+  /* Remove browser headers and footers */
+  @page {
+    margin: 0;
+  }
+
+  /* Landscape mode for Bon de livraison */
+  .page-landscape {
+    page-orientation: landscape;
+  }
+}

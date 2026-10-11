@@ -1,0 +1,6 @@
+{
+  "name": "Restaurant Caisse POS",
+  "description": "Système de Caisse et Point de Vente (POS) pour restaurant avec gestion des commandes, tables, livraisons, rapport journalier et impression thermique 58mm/80mm.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
