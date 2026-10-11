@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useMemo } from 'react';
+import React, { useState, useEffect } from 'react';
 import { CATEGORIES } from '../data/categories';
 import { Product } from '../data/products';
 import { getProductImage } from '../data/productImages';
@@ -42,22 +42,6 @@ interface Props {
   isSidebarHidden?: boolean;
 }
 
-const CATEGORY_EMOJIS: Record<string, string> = {
-  tacos: '🌮',
-  plats: '🍽️',
-  chika: '🍗',
-  panini: '🥪',
-  pasticcio: '🍝',
-  gratine: '🧀',
-  hamburger: '🍔',
-  salade: '🥗',
-  boissons: '🥤',
-  menus: '✨',
-  'extra-box': '📦',
-  sandwich: '🥖',
-  pizza: '🍕',
-};
-
 export const CaisseView: React.FC<Props> = ({
   printerSettings,
   activeBusinessDate,
@@ -72,7 +56,7 @@ export const CaisseView: React.FC<Props> = ({
   const [productsList, setProductsList] = useState<Product[]>([]);
   const [tablesList, setTablesList] = useState<string[]>([]);
 
-  // Category filter state - default to null (shows category tiles screen)
+  // Category filter state - default to first category 'tacos'
   const [selectedCategoryId, setSelectedCategoryId] = useState<string | null>(null);
   const [searchQuery, setSearchQuery] = useState<string>('');
 
@@ -111,19 +95,7 @@ export const CaisseView: React.FC<Props> = ({
     }
   }, [selectedTablePreset]);
 
-  // Product counts per category
-  const categoryCounts = useMemo(() => {
-    const counts: Record<string, number> = {};
-    for (const p of productsList) {
-      counts[p.categoryId] = (counts[p.categoryId] || 0) + 1;
-    }
-    return counts;
-  }, [productsList]);
-
-  // Determine whether we are displaying products or category tiles
-  const isShowingProducts = Boolean(selectedCategoryId || searchQuery.trim());
-
-  // Filter products: When category is selected or search query exists, show matching products
+  // Filter products: When category is selected, ONLY show products belonging to that category!
   const currentCategoryProducts = productsList.filter((p) => {
     if (searchQuery.trim()) {
       return (
@@ -131,15 +103,8 @@ export const CaisseView: React.FC<Props> = ({
         p.categoryId.toLowerCase().includes(searchQuery.toLowerCase())
       );
     }
-    if (selectedCategoryId) {
-      return p.categoryId === selectedCategoryId;
-    }
-    return false;
+    return p.categoryId === selectedCategoryId;
   });
-
-  const selectedCategory = selectedCategoryId
-    ? CATEGORIES.find((c) => c.id === selectedCategoryId)
-    : null;
 
   // Calculate cart financials
   const subtotal = cartItems.reduce((acc, item) => acc + item.total, 0);
@@ -354,60 +319,26 @@ export const CaisseView: React.FC<Props> = ({
           </div>
         </div>
 
-        {/* Section Header */}
-        <div className="px-3.5 py-2 bg-zinc-900/30 flex items-center justify-between border-b border-zinc-800/40 text-xs shrink-0">
-          {isShowingProducts ? (
-            <div className="flex items-center gap-3">
-              <button
-                type="button"
-                onClick={() => {
-                  setSelectedCategoryId(null);
-                  setSearchQuery('');
-                }}
-                className="flex items-center gap-1.5 px-3 py-1 rounded-xl bg-zinc-800 hover:bg-zinc-700 text-zinc-200 hover:text-white border border-zinc-700 text-xs font-bold transition-all cursor-pointer shadow-xs active:scale-95"
-              >
-                <span>{isArabic ? '← رجوع' : '← Retour'}</span>
-              </button>
-
-              <div className="text-zinc-400 flex items-center gap-1.5">
-                {searchQuery ? (
-                  <span>
-                    {t.displayingCategory}{' '}
-                    <strong className="text-white">"{searchQuery}"</strong>
-                  </span>
-                ) : (
-                  <>
-                    <span className="text-base select-none">
-                      {selectedCategory ? CATEGORY_EMOJIS[selectedCategory.id] || '🍴' : ''}
-                    </span>
-                    <strong className="text-white uppercase font-bold tracking-wide">
-                      {selectedCategory?.name}
-                    </strong>
-                  </>
-                )}
-              </div>
-            </div>
-          ) : (
-            <div className="text-zinc-400 font-medium">
-              {isArabic ? 'اختر صنفاً لعرض المنتجات' : 'Sélectionnez une catégorie pour afficher les produits'}
-            </div>
-          )}
-
-          <div className="text-zinc-400 font-mono text-[11px]">
-            {isShowingProducts
-              ? `${currentCategoryProducts.length} ${t.availableArticles}`
-              : `${CATEGORIES.length} ${isArabic ? 'أصناف' : 'catégories'}`}
-          </div>
-        </div>
-
-        {/* MAIN DISPLAY AREA: Either Category Tiles OR Products Grid */}
-        {!isShowingProducts ? (
-          /* CATEGORY TILES GRID */
-          <div className="flex-1 overflow-y-auto p-3.5 grid grid-cols-2 md:grid-cols-3 lg:grid-cols-4 gap-3.5 content-start custom-scrollbar">
+        {/* CATEGORY TILES: main screen, one big square per category */}
+        {!selectedCategoryId && !searchQuery.trim() ? (
+          <div className="flex-1 overflow-y-auto p-3.5 grid grid-cols-2 md:grid-cols-3 xl:grid-cols-4 gap-3 content-start">
             {CATEGORIES.map((cat) => {
-              const emoji = CATEGORY_EMOJIS[cat.id] || '🍴';
-              const count = categoryCounts[cat.id] || 0;
-
+              const count = productsList.filter((p) => p.categoryId === cat.id).length;
+              const emojiMap: Record<string, string> = {
+                tacos: '🌮',
+                plats: '🍽️',
+                chika: '🍗',
+                panini: '🥪',
+                pasticcio: '🍝',
+                gratine: '🧀',
+                hamburger: '🍔',
+                salade: '🥗',
+                boissons: '🥤',
+                menus: '✨',
+                'extra-box': '📦',
+                sandwich: '🥖',
+                pizza: '🍕',
+              };
               return (
                 <button
                   key={cat.id}
@@ -416,53 +347,87 @@ export const CaisseView: React.FC<Props> = ({
                     setSelectedCategoryId(cat.id);
                     setSearchQuery('');
                   }}
-                  className="group min-h-[9rem] flex flex-col items-center justify-center gap-2.5 bg-zinc-900 hover:bg-zinc-850 active:scale-97 border border-zinc-800 hover:border-emerald-500/60 rounded-2xl p-4 text-center transition-all duration-150 shadow-md hover:shadow-emerald-950/20 cursor-pointer relative overflow-hidden"
+                  className="flex flex-col items-center justify-center gap-2 min-h-[9rem] bg-zinc-900 hover:bg-zinc-800 active:scale-95 border border-zinc-800 hover:border-emerald-500/60 rounded-2xl p-4 transition-all duration-150 shadow-md cursor-pointer"
                 >
-                  <span className="text-4xl md:text-5xl transition-transform duration-150 group-hover:scale-110 select-none">
-                    {emoji}
+                  <span className="text-5xl leading-none">{emojiMap[cat.id] || '🍴'}</span>
+                  <span className="font-display font-black text-base md:text-lg text-white uppercase tracking-wide text-center">
+                    {cat.name}
                   </span>
-                  <div className="flex flex-col items-center gap-1">
-                    <span className="font-extrabold uppercase tracking-wider text-sm md:text-base text-zinc-100 group-hover:text-emerald-400 transition-colors">
-                      {cat.name}
-                    </span>
-                    <span className="text-xs text-zinc-400 font-mono bg-zinc-800/80 px-2 py-0.5 rounded-full border border-zinc-700/60">
-                      {count} {isArabic ? 'منتجات' : count > 1 ? 'articles' : 'article'}
-                    </span>
-                  </div>
+                  <span className="text-[11px] text-zinc-400 font-mono">
+                    {count} {t.availableArticles}
+                  </span>
                 </button>
               );
             })}
           </div>
         ) : (
-          /* PRODUCTS GRID */
-          <div className="flex-1 overflow-y-auto p-3.5 grid grid-cols-2 sm:grid-cols-2 md:grid-cols-3 lg:grid-cols-3 xl:grid-cols-4 2xl:grid-cols-5 gap-3 content-start custom-scrollbar">
-            {currentCategoryProducts.map((product) => {
-              const image = getProductImage(product.categoryId, product.name);
-              const fritesOption = product.extras?.find((e) => e.id === 'extra-frites');
+          <>
+        {/* Category Header Label */}
+        <div className="px-3.5 py-1.5 bg-zinc-900/30 flex items-center justify-between border-b border-zinc-800/40 text-xs shrink-0">
+          <div className="text-zinc-400 flex items-center gap-3">
+            <button
+              type="button"
+              onClick={() => {
+                setSelectedCategoryId(null);
+                setSearchQuery('');
+              }}
+              className="px-3 py-1.5 rounded-lg bg-emerald-500 text-zinc-950 font-bold text-xs cursor-pointer hover:bg-emerald-400 transition-colors"
+            >
+              ← {isArabic ? 'رجوع' : 'Retour'}
+            </button>
+            <span>
+            {t.displayingCategory}{' '}
+            <strong className="text-white">
+              {searchQuery
+                ? `"${searchQuery}"`
+                : CATEGORIES.find((c) => c.id === selectedCategoryId)?.name}
+            </strong>
+            </span>
+          </div>
+          <div className="text-zinc-400 font-mono text-[11px]">
+            {currentCategoryProducts.length} {t.availableArticles}
+          </div>
+        </div>
 
-              return (
-                <button
-                  key={product.id}
-                  type="button"
-                  onClick={() => handleProductClick(product)}
-                  className="group flex flex-col justify-between bg-zinc-900 hover:bg-zinc-850 active:scale-97 border border-zinc-800 hover:border-emerald-500/60 rounded-2xl p-3 text-left transition-all duration-150 shadow-md hover:shadow-emerald-950/20 relative overflow-hidden h-32 md:h-34 cursor-pointer"
-                >
-                  <div className="flex items-start justify-between gap-2 z-10 w-full">
-                    <div className="font-bold text-xs md:text-sm text-zinc-100 group-hover:text-emerald-300 transition-colors line-clamp-2 leading-snug">
-                      {product.name}
-                    </div>
-                    {product.hasSizes && (
-                      <span className="shrink-0 text-[10px] bg-zinc-800 text-zinc-300 px-1.5 py-0.5 rounded border border-zinc-700 font-mono">
-                        S / G
-                      </span>
-                    )}
+        {/* PRODUCTS GRID: Displays only products for the selected category */}
+        <div className="flex-1 overflow-y-auto p-3.5 grid grid-cols-2 sm:grid-cols-2 md:grid-cols-3 lg:grid-cols-3 xl:grid-cols-4 2xl:grid-cols-5 gap-3 content-start">
+          {currentCategoryProducts.map((product) => {
+            const image = getProductImage(product.categoryId, product.name);
+            const fritesOption = product.extras?.find((e) => e.id === 'extra-frites');
+
+            return (
+              <button
+                key={product.id}
+                type="button"
+                onClick={() => handleProductClick(product)}
+                className="group flex flex-col bg-zinc-900 hover:bg-zinc-850 active:scale-95 border border-zinc-800 hover:border-emerald-500/60 rounded-2xl text-left transition-all duration-150 shadow-md overflow-hidden cursor-pointer"
+              >
+                {/* Product photo */}
+                <div className="relative w-full h-28 md:h-32 bg-zinc-800 overflow-hidden">
+                  <img
+                    src={image}
+                    alt={product.name}
+                    className="w-full h-full object-cover group-hover:scale-105 transition-transform duration-300"
+                    loading="lazy"
+                  />
+                  {product.hasSizes && (
+                    <span className="absolute top-2 right-2 text-[10px] bg-white/90 text-zinc-100 px-1.5 py-0.5 rounded font-mono font-bold shadow">
+                      S / G
+                    </span>
+                  )}
+                </div>
+
+                {/* Name, extras hint, price */}
+                <div className="flex flex-col flex-1 p-2.5 gap-1">
+                  <div className="font-bold text-xs md:text-sm text-zinc-100 group-hover:text-emerald-300 transition-colors line-clamp-2 leading-snug">
+                    {product.name}
                   </div>
 
-                  <div className="text-[11px] text-zinc-400 z-10">
+                  <div className="text-[11px] text-zinc-400 min-h-[1rem]">
                     {fritesOption ? `+ ${isArabic ? 'فريت' : 'Frites'} (${fritesOption.price} DH)` : ''}
                   </div>
 
-                  <div className="flex items-end justify-between z-10 pt-1.5 border-t border-zinc-800/60 mt-auto w-full">
+                  <div className="flex items-end justify-between pt-1.5 border-t border-zinc-800/60 mt-auto w-full">
                     <div className="flex items-baseline gap-1">
                       <span className="text-lg md:text-xl font-black text-emerald-400 font-display">
                         {product.basePrice}
@@ -474,23 +439,18 @@ export const CaisseView: React.FC<Props> = ({
                       <Plus className="w-4 h-4 stroke-[3]" />
                     </div>
                   </div>
+                </div>
+              </button>
+            );
+          })}
 
-                  <img
-                    src={image}
-                    alt={product.name}
-                    className="absolute right-0 bottom-0 w-20 h-20 object-cover opacity-10 group-hover:opacity-20 pointer-events-none transition-opacity rounded-tl-2xl"
-                    loading="lazy"
-                  />
-                </button>
-              );
-            })}
-
-            {currentCategoryProducts.length === 0 && (
-              <div className="col-span-full py-16 text-center text-zinc-500">
-                {t.noProductsFound}
-              </div>
-            )}
-          </div>
+          {currentCategoryProducts.length === 0 && (
+            <div className="col-span-full py-16 text-center text-zinc-500">
+              {t.noProductsFound}
+            </div>
+          )}
+        </div>
+          </>
         )}
       </div>
 
