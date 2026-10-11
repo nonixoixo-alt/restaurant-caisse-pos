@@ -38,293 +38,186 @@ export class ThermalPrinterService {
   }
 
   /**
-   * Generates continuous thermal ticket slip:
-   * - If settings.copies >= 2 : Outputs Kitchen Ticket + Cut Line (✂ DÉCHIRER ICI) + Customer Receipt on one continuous strip.
-   * - If settings.copies <= 1 : Outputs Customer Receipt only.
+   * Generates the thermal HTML for ONE continuous strip containing TWO tickets:
+   *  1) KITCHEN ticket (top)  2) CUSTOMER receipt (bottom)
+   * separated by a perforation / cut line (✂ - - - -). Printed in a single job.
+   * Inline styles only (the hidden print window has no Tailwind CSS).
    */
   public static generateTicketCaisseHtml(order: Order, settings: PrinterSettings): string {
     const { dateStr, timeStr } = this.formatDateTime(order.createdAt);
     const is58 = settings.paperSize === '58mm';
-    const maxWidth = is58 ? '58mm' : '80mm';
-    const baseFontSize = is58 ? '11px' : '13px';
-    const kitchenTitleSize = is58 ? '20px' : '24px';
-    const customerHeaderSize = is58 ? '15px' : '18px';
-    const customerTotalSize = is58 ? '17px' : '21px';
+    const maxW = is58 ? '58mm' : '80mm';
+    const base = is58 ? 11 : 13;
 
-    const copies = settings.copies ?? 1;
-    const includeKitchenTicket = copies >= 2;
-
-    const kitchenOrderTypeLabel =
+    const typeLabel =
       order.orderType === 'livraison'
         ? 'LIVRAISON'
         : order.orderType === 'sur_place'
-        ? `SUR PLACE - ${order.tableNumber || 'TABLE'}`
-        : 'À EMPORTER';
-
-    const customerOrderTypeLabel =
-      order.orderType === 'livraison'
-        ? 'LIVRAISON'
-        : order.orderType === 'sur_place'
-        ? `SUR PLACE (${order.tableNumber || 'TABLE'})`
+        ? `SUR PLACE${order.tableNumber ? ' - ' + order.tableNumber : ''}`
         : 'À EMPORTER';
 
     const paymentLabel =
-      order.paymentMethod === 'especes'
-        ? 'Espèces'
-        : order.paymentMethod === 'carte'
-        ? 'Carte Bancaire'
-        : 'Virement';
+      order.paymentMethod === 'especes' ? 'Espèces' : order.paymentMethod === 'carte' ? 'Carte Bancaire' : 'Virement';
 
-    // 1) Kitchen Items (for cooks / kitchen team)
-    const kitchenItemsHtml = order.items
+    const detailsOf = (item: Order['items'][number]): string[] => {
+      const d: string[] = [];
+      if (item.selectedSize) d.push(`Taille ${item.selectedSize}`);
+      if (item.selectedOptions && item.selectedOptions.length > 0) d.push(...item.selectedOptions);
+      if (item.extras && item.extras.length > 0) d.push(...item.extras);
+      return d;
+    };
+
+    // ---------- 1) KITCHEN TICKET ----------
+    const kitchenItems = order.items
       .map((item) => {
-        const details: string[] = [];
-        if (item.selectedSize) {
-          details.push(`+ Taille: ${item.selectedSize}`);
-        }
-        if (item.selectedOptions && item.selectedOptions.length > 0) {
-          details.push(`+ ${item.selectedOptions.join(', ')}`);
-        }
-        if (item.extras && item.extras.length > 0) {
-          item.extras.forEach((ex) => details.push(`+ ${ex}`));
-        }
-        const detailsHtml =
-          details.length > 0
-            ? `<div style="font-size:${is58 ? '10px' : '11px'}; font-weight:bold; margin-top:2px; padding-left:${is58 ? '26px' : '30px'}; text-transform:uppercase;">${details.join('<br/>')}</div>`
-            : '';
-
+        const det = detailsOf(item)
+          .map((x) => `<div style="font-size:${base}px; font-weight:700; padding-left:34px;">+ ${x}</div>`)
+          .join('');
         return `
-          <div style="margin-bottom:6px; border-bottom:1px dotted #000; padding-bottom:4px;">
-            <div style="display:flex; align-items:center;">
-              <span style="display:inline-block; border:2px solid #000; font-size:${is58 ? '14px' : '16px'}; font-weight:900; width:${is58 ? '22px' : '26px'}; height:${is58 ? '22px' : '26px'}; line-height:${is58 ? '20px' : '24px'}; text-align:center; margin-right:6px; flex-shrink:0;">
-                ${item.quantity}
-              </span>
-              <span style="font-size:${is58 ? '13px' : '15px'}; font-weight:900; text-transform:uppercase; word-break:break-word;">
-                ${item.productName}
-              </span>
+          <div style="padding:5px 6px; border-bottom:1px dashed #000;">
+            <div style="display:flex; align-items:flex-start; gap:6px;">
+              <span style="border:2px solid #000; min-width:26px; text-align:center; font-size:${base + 6}px; font-weight:900; line-height:1.1; padding:0 3px;">${item.quantity}</span>
+              <span style="flex:1; font-size:${base + 5}px; font-weight:900; text-transform:uppercase; line-height:1.15; word-break:break-word;">${item.productName}</span>
             </div>
-            ${detailsHtml}
-          </div>
-        `;
+            ${det}
+          </div>`;
       })
       .join('');
 
-    // 2) Customer Items (for client bill / receipt)
-    const customerItemsHtml = order.items
-      .map((item) => {
-        const details: string[] = [];
-        if (item.selectedSize) {
-          details.push(`+ Taille: ${item.selectedSize}`);
-        }
-        if (item.selectedOptions && item.selectedOptions.length > 0) {
-          details.push(`+ ${item.selectedOptions.join(', ')}`);
-        }
-        if (item.extras && item.extras.length > 0) {
-          item.extras.forEach((ex) => details.push(`+ ${ex}`));
-        }
-        const detailsHtml =
-          details.length > 0
-            ? `<div style="font-size:${is58 ? '9px' : '10px'}; font-weight:bold; margin-top:1px; text-transform:uppercase;">${details.join('<br/>')}</div>`
-            : '';
-        const multHtml =
-          item.quantity > 1
-            ? `<div style="font-size:${is58 ? '9px' : '10px'}; font-weight:bold; margin-top:1px;">${item.quantity} x ${item.unitPrice} DH</div>`
-            : '';
-
-        return `
-          <div style="border-bottom:1px dotted #000; padding:3px 0;">
-            <div style="display:flex; justify-content:space-between; align-items:flex-start;">
-              <span style="width:12%; font-size:${is58 ? '11px' : '12px'}; font-weight:900;">${item.quantity}</span>
-              <div style="width:58%; word-break:break-word;">
-                <div style="font-size:${is58 ? '11px' : '12px'}; font-weight:900; text-transform:uppercase;">${item.productName}</div>
-                ${detailsHtml}
-                ${multHtml}
-              </div>
-              <span style="width:30%; text-align:right; font-size:${is58 ? '11px' : '12px'}; font-weight:900;">${item.total} DH</span>
-            </div>
-          </div>
-        `;
-      })
-      .join('');
-
-    // Kitchen section block
-    const kitchenSection = includeKitchenTicket
-      ? `
-        <!-- ============================================== -->
-        <!-- 1) KITCHEN TICKET (TOP)                         -->
-        <!-- ============================================== -->
-        <div style="border:2px solid #000; padding:6px; box-sizing:border-box;">
-          <!-- Inverted header: CUISINE + Order number -->
-          <div style="background:#000; color:#fff; text-align:center; padding:4px 6px; margin-bottom:6px;">
-            <div style="font-size:10px; font-weight:bold; letter-spacing:3px; text-transform:uppercase;">CUISINE</div>
-            <div style="font-size:${kitchenTitleSize}; font-weight:900; line-height:1.1; margin-top:2px;">${order.orderNumber}</div>
-          </div>
-
-          <!-- Order type in large bold -->
-          <div style="font-size:${is58 ? '13px' : '15px'}; font-weight:900; text-transform:uppercase; text-align:center; padding:3px; border:2px solid #000; margin-bottom:6px;">
-            ${kitchenOrderTypeLabel}
-          </div>
-
-          <!-- Delivery location & phone for cooks / preparers -->
-          ${
-            order.orderType === 'livraison'
-              ? `
-            <div style="border:1px solid #000; padding:4px 6px; margin-bottom:6px; font-size:${is58 ? '10px' : '11px'}; font-weight:bold;">
-              <div>LIEU : <strong>${order.deliveryLocation || order.deliveryAddress || 'Non spécifié'}</strong></div>
-              <div>TÉL  : <strong>${order.customerPhone || 'Non spécifié'}</strong></div>
-            </div>
-          `
-              : ''
-          }
-
-          <!-- Items list -->
-          <div style="margin:6px 0;">
-            ${kitchenItemsHtml}
-          </div>
-
-          <!-- Optional order notes -->
-          ${
-            order.notes
-              ? `
-            <div style="border:1px solid #000; padding:4px 6px; margin-top:6px; font-size:${is58 ? '10px' : '11px'}; font-weight:bold;">
-              NOTE : ${order.notes}
-            </div>
-          `
-              : ''
-          }
-
-          <!-- Date & time -->
-          <div style="font-size:${is58 ? '9px' : '10px'}; font-weight:bold; text-align:center; margin-top:6px; border-top:1px dashed #000; padding-top:4px;">
-            Date: ${dateStr} - Heure: ${timeStr}
-          </div>
-        </div>
-
-        <!-- ============================================== -->
-        <!-- 2) PERFORATION / CUT LINE                      -->
-        <!-- ============================================== -->
-        <div style="margin:12px 0; text-align:center;">
-          <div style="display:flex; align-items:center; justify-content:center; gap:4px;">
-            <span style="font-size:14px; font-weight:bold; line-height:1;">✂</span>
-            <div style="flex:1; border-top:2px dashed #000; height:0;"></div>
-          </div>
-          <div style="font-size:9px; font-weight:bold; letter-spacing:3px; text-transform:uppercase; margin-top:3px; text-align:center;">
-            DÉCHIRER ICI
-          </div>
-        </div>
-      `
+    const kitchenNotes = order.notes
+      ? `<div style="margin:5px 6px; border:2px solid #000; padding:3px 5px; font-size:${base + 1}px; font-weight:800;">NOTE : ${order.notes}</div>`
       : '';
 
-    // Customer section block
-    const customerSection = `
-      <!-- ============================================== -->
-      <!-- 3) CUSTOMER RECEIPT                            -->
-      <!-- ============================================== -->
-      <div style="box-sizing:border-box;">
-        <!-- Restaurant branding -->
-        <div style="text-align:center; margin-bottom:6px;">
-          <div style="font-size:${customerHeaderSize}; font-weight:900; text-transform:uppercase; margin:0;">${settings.restaurantName}</div>
-          <div style="font-size:${is58 ? '10px' : '11px'}; font-weight:bold; margin-top:2px;">${settings.restaurantAddress}</div>
-          <div style="font-size:${is58 ? '10px' : '11px'}; font-weight:bold;">Tél: ${settings.restaurantPhone}</div>
+    const kitchenDelivery =
+      order.orderType === 'livraison'
+        ? `<div style="padding:4px 6px; border-bottom:2px solid #000; font-size:${base + 1}px; font-weight:800;">
+             <div>Lieu : ${order.deliveryLocation || order.deliveryAddress || '-'}</div>
+             <div>Tél : ${order.customerPhone || '-'}</div>
+           </div>`
+        : '';
+
+    const kitchenHtml = `
+      <div style="border:3px solid #000;">
+        <div style="background:#000; color:#fff; text-align:center; padding:5px 4px 4px;">
+          <div style="font-size:${base - 2}px; letter-spacing:4px; font-weight:700;">CUISINE</div>
+          <div style="font-size:${base + 19}px; font-weight:900; line-height:1.05;">${order.orderNumber}</div>
         </div>
-
-        <!-- Double line separator -->
-        <div style="border-top:4px double #000; margin:6px 0;"></div>
-
-        <!-- Order number & type label -->
-        <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:4px;">
-          <span style="font-size:${is58 ? '14px' : '16px'}; font-weight:900;">N° ${order.orderNumber}</span>
-          <span style="font-size:${is58 ? '10px' : '11px'}; font-weight:900; border:1px solid #000; padding:2px 6px; text-transform:uppercase;">${customerOrderTypeLabel}</span>
+        <div style="text-align:center; font-size:${base + 5}px; font-weight:900; padding:4px 2px; border-bottom:2px solid #000; letter-spacing:1px;">${typeLabel}</div>
+        ${kitchenDelivery}
+        ${kitchenItems}
+        ${kitchenNotes}
+        <div style="display:flex; justify-content:space-between; font-size:${base - 1}px; font-weight:700; padding:4px 6px;">
+          <span>${dateStr}</span>
+          <span>${timeStr}</span>
         </div>
-        <div style="font-size:${is58 ? '10px' : '11px'}; font-weight:bold; margin-bottom:6px;">Date: ${dateStr} &nbsp; Heure: ${timeStr}</div>
+      </div>`;
 
-        <!-- Delivery info for customer -->
+    // ---------- PERFORATION / CUT LINE ----------
+    const cutHtml = `
+      <div style="margin:${is58 ? 9 : 12}px 0 ${is58 ? 9 : 12}px; text-align:center;">
+        <div style="display:flex; align-items:center; gap:4px;">
+          <span style="font-size:${base + 5}px; line-height:1;">✂</span>
+          <div style="flex:1; border-top:2px dashed #000;"></div>
+        </div>
+        <div style="font-size:${base - 3}px; letter-spacing:3px; font-weight:700; margin-top:2px;">DÉCHIRER ICI</div>
+      </div>`;
+
+    // ---------- 2) CUSTOMER RECEIPT ----------
+    const receiptItems = order.items
+      .map((item) => {
+        const det = detailsOf(item);
+        const detHtml = det.length
+          ? `<div style="font-size:${base - 2}px; color:#000; padding-left:2px;">+ ${det.join(', ')}</div>`
+          : '';
+        const unitHtml =
+          item.quantity > 1
+            ? `<div style="font-size:${base - 2}px;">${item.quantity} x ${item.unitPrice} DH</div>`
+            : '';
+        return `
+          <div style="display:flex; gap:6px; padding:3px 0; border-bottom:1px dotted #000;">
+            <span style="min-width:20px; font-weight:900; font-size:${base + 1}px;">${item.quantity}</span>
+            <div style="flex:1; word-break:break-word;">
+              <div style="font-weight:800; text-transform:uppercase;">${item.productName}</div>
+              ${detHtml}
+              ${unitHtml}
+            </div>
+            <span style="white-space:nowrap; font-weight:800; text-align:right;">${item.total.toFixed(2)}</span>
+          </div>`;
+      })
+      .join('');
+
+    const deliveryBox =
+      order.orderType === 'livraison'
+        ? `<div style="border:2px solid #000; padding:3px 5px; margin:5px 0; font-size:${base}px; font-weight:800;">
+             <div>LIEU : ${order.deliveryLocation || order.deliveryAddress || 'Non spécifié'}</div>
+             <div>TÉL : ${order.customerPhone || 'Non spécifié'}</div>
+           </div>`
+        : '';
+
+    const receiptHtml = `
+      <div style="text-align:center;">
+        <div style="font-size:${base + 8}px; font-weight:900; text-transform:uppercase; letter-spacing:1px; line-height:1.1;">${settings.restaurantName}</div>
+        ${settings.restaurantAddress ? `<div style="font-size:${base - 2}px; margin-top:2px;">${settings.restaurantAddress}</div>` : ''}
+        ${settings.restaurantPhone ? `<div style="font-size:${base - 1}px; font-weight:700;">Tél : ${settings.restaurantPhone}</div>` : ''}
+      </div>
+      <div style="border-top:4px double #000; margin:6px 0;"></div>
+
+      <div style="display:flex; justify-content:space-between; align-items:center; gap:4px;">
+        <span style="font-size:${base + 5}px; font-weight:900;">N° ${order.orderNumber}</span>
+        <span style="border:2px solid #000; padding:1px 5px; font-size:${base - 1}px; font-weight:900;">${typeLabel}</span>
+      </div>
+      <div style="display:flex; justify-content:space-between; font-size:${base - 1}px; margin-top:3px;">
+        <span>Date : ${dateStr}</span>
+        <span>Heure : ${timeStr}</span>
+      </div>
+      ${deliveryBox}
+
+      <div style="display:flex; gap:6px; margin-top:6px; border-top:2px solid #000; border-bottom:2px solid #000; padding:2px 0; font-size:${base - 2}px; font-weight:900; letter-spacing:1px;">
+        <span style="min-width:20px;">QTÉ</span>
+        <span style="flex:1;">ARTICLE</span>
+        <span>MONTANT</span>
+      </div>
+      <div style="font-size:${base}px;">${receiptItems}</div>
+
+      <div style="margin-top:6px; font-size:${base}px;">
+        <div style="display:flex; justify-content:space-between;">
+          <span>Sous-total</span><span>${order.subtotal.toFixed(2)} DH</span>
+        </div>
         ${
-          order.orderType === 'livraison'
-            ? `
-          <div style="border:1px solid #000; padding:4px 6px; margin-bottom:6px; font-size:${is58 ? '10px' : '11px'}; font-weight:bold;">
-            <div>LIEU : <strong>${order.deliveryLocation || order.deliveryAddress || 'Non spécifié'}</strong></div>
-            <div>TÉL  : <strong>${order.customerPhone || 'Non spécifié'}</strong></div>
-          </div>
-        `
+          order.deliveryFee > 0
+            ? `<div style="display:flex; justify-content:space-between;"><span>Frais livraison</span><span>${order.deliveryFee.toFixed(2)} DH</span></div>`
             : ''
         }
-
-        <!-- Items Table Header -->
-        <div style="display:flex; justify-content:space-between; font-size:${is58 ? '10px' : '11px'}; font-weight:900; border-top:1px solid #000; border-bottom:1px solid #000; padding:3px 0; margin-bottom:4px;">
-          <span style="width:12%;">QTÉ</span>
-          <span style="width:58%;">ARTICLE</span>
-          <span style="width:30%; text-align:right;">MONTANT</span>
-        </div>
-
-        <!-- Items list -->
-        <div style="margin-bottom:6px;">
-          ${customerItemsHtml}
-        </div>
-
-        <!-- Financial Subtotals -->
-        <div style="border-top:1px solid #000; margin-top:4px; padding-top:4px; font-size:${is58 ? '11px' : '12px'}; font-weight:bold;">
-          <div style="display:flex; justify-content:space-between; margin-bottom:2px;">
-            <span>Sous-total:</span>
-            <span>${order.subtotal} DH</span>
-          </div>
-          ${
-            order.deliveryFee > 0
-              ? `
-            <div style="display:flex; justify-content:space-between; margin-bottom:2px;">
-              <span>Frais livraison:</span>
-              <span>${order.deliveryFee} DH</span>
-            </div>
-          `
-              : ''
-          }
-        </div>
-
-        <!-- Inverted TOTAL box -->
-        <div style="background:#000; color:#fff; display:flex; justify-content:space-between; align-items:center; padding:5px 8px; margin:6px 0;">
-          <span style="font-size:${is58 ? '12px' : '14px'}; font-weight:900; letter-spacing:1px;">TOTAL TTC</span>
-          <span style="font-size:${customerTotalSize}; font-weight:900;">${order.total} DH</span>
-        </div>
-
-        <!-- Payment Details -->
-        <div style="font-size:${is58 ? '10px' : '11px'}; font-weight:bold; margin-bottom:4px;">
-          <div style="display:flex; justify-content:space-between; margin-bottom:2px;">
-            <span>Mode Paiement:</span>
-            <span>${paymentLabel}</span>
-          </div>
-          ${
-            order.amountReceived
-              ? `
-            <div style="display:flex; justify-content:space-between; margin-bottom:2px;">
-              <span>Montant Reçu:</span>
-              <span>${order.amountReceived} DH</span>
-            </div>
-            <div style="display:flex; justify-content:space-between; margin-bottom:2px;">
-              <span>Monnaie Rendue:</span>
-              <span>${(order.changeReturned || 0).toFixed(2)} DH</span>
-            </div>
-          `
-              : ''
-          }
-        </div>
-
-        <!-- Double line separator before footer -->
-        <div style="border-top:4px double #000; margin:6px 0;"></div>
-
-        <!-- Footer messages -->
-        <div style="text-align:center; font-size:${is58 ? '10px' : '11px'}; font-weight:bold;">
-          ${settings.ticketFooterMessage ? `<div>${settings.ticketFooterMessage}</div>` : ''}
-          <div style="margin-top:3px; letter-spacing:2px;">* * * MERCI * * *</div>
-        </div>
-
-        <!-- Blank spacer for thermal paper cutter -->
-        <div style="height:8mm;"></div>
       </div>
+
+      <div style="background:#000; color:#fff; display:flex; justify-content:space-between; align-items:center; padding:5px 6px; margin:6px 0; font-weight:900;">
+        <span style="font-size:${base + 3}px; letter-spacing:2px;">TOTAL TTC</span>
+        <span style="font-size:${base + 8}px;">${order.total.toFixed(2)} DH</span>
+      </div>
+
+      <div style="font-size:${base - 1}px;">
+        <div style="display:flex; justify-content:space-between;"><span>Paiement</span><strong>${paymentLabel}</strong></div>
+        ${
+          order.amountReceived
+            ? `<div style="display:flex; justify-content:space-between;"><span>Reçu</span><span>${order.amountReceived} DH</span></div>
+               <div style="display:flex; justify-content:space-between; font-weight:800;"><span>Rendu</span><span>${(order.changeReturned || 0).toFixed(2)} DH</span></div>`
+            : ''
+        }
+      </div>
+
+      <div style="border-top:4px double #000; margin:8px 0 6px;"></div>
+      <div style="text-align:center; font-size:${base}px; font-weight:800;">${settings.ticketFooterMessage || ''}</div>
+      <div style="text-align:center; font-size:${base - 2}px; letter-spacing:3px; margin-top:4px;">* * * MERCI * * *</div>
     `;
 
+    // settings.copies >= 2  => Kitchen ticket + cut line + Customer receipt (glued)
+    // settings.copies <= 1  => Customer receipt only
+    const withKitchen = (settings.copies ?? 1) >= 2;
     return `
-      <div class="thermal-receipt" style="width:100%; max-width:${maxWidth}; font-family:'JetBrains Mono','Courier New',monospace; font-size:${baseFontSize}; line-height:1.25; color:#000; background:#fff; padding:3mm; box-sizing:border-box; margin:0 auto; page-break-inside:avoid;">
-        ${kitchenSection}
-        ${customerSection}
+      <div class="thermal-receipt" style="width:100%; max-width:${maxW}; font-family:'JetBrains Mono','Courier New',monospace; line-height:1.25; color:#000; background:#fff; padding:3mm; box-sizing:border-box; margin:0 auto; font-size:${base}px; page-break-inside:avoid;">
+        ${withKitchen ? kitchenHtml + cutHtml : ''}
+        ${receiptHtml}
+        <div style="height:8mm;"></div>
       </div>
     `;
   }
@@ -526,53 +419,32 @@ export class ThermalPrinterService {
   }
 
   /**
-   * Generates TEST PRINT slip:
-   * Uses a full real sample order with generateTicketCaisseHtml so the owner
-   * can verify the exact print design (Kitchen + Customer tickets) on their thermal printer.
+   * Generates TEST PRINT slip
    */
   public static generateTestPrintHtml(settings: PrinterSettings): string {
-    const sampleOrder: Order = {
-      id: 'test-sample-order',
-      orderNumber: '#001',
-      orderNumberSeq: 1,
-      createdAt: new Date().toISOString(),
-      businessDate: new Date().toISOString().split('T')[0],
-      orderType: 'sur_place',
-      tableNumber: 'Table 3',
-      paymentMethod: 'especes',
-      status: 'validee',
-      subtotal: 75,
-      deliveryFee: 0,
-      total: 75,
-      amountReceived: 100,
-      changeReturned: 25,
-      notes: 'Sans oignons, sauce algérienne bien pimentée',
-      printed: false,
-      items: [
-        {
-          id: 'item-1',
-          orderId: 'test-sample-order',
-          productId: 'p-tacos-mixte',
-          productName: 'Tacos Mixte (L)',
-          quantity: 2,
-          unitPrice: 32,
-          total: 64,
-          selectedSize: 'G',
-          extras: ['Fromage Raclette', 'Frites'],
-        },
-        {
-          id: 'item-2',
-          orderId: 'test-sample-order',
-          productId: 'p-coca',
-          productName: 'Coca-Cola Canette',
-          quantity: 1,
-          unitPrice: 11,
-          total: 11,
-        },
-      ],
-    };
+    const { dateStr, timeStr } = this.formatDateTime(new Date().toISOString());
+    const is58 = settings.paperSize === '58mm';
+    const widthClass = is58 ? 'max-w-[58mm] w-[58mm] text-[11px]' : 'max-w-[80mm] w-[80mm] text-[13px]';
 
-    return this.generateTicketCaisseHtml(sampleOrder, settings);
+    return `
+      <div class="thermal-receipt ${widthClass}" style="font-family: 'JetBrains Mono', monospace; line-height: 1.3; color: #000; background: #fff; padding: 4mm; box-sizing: border-box; text-align: center; margin: 0 auto;">
+        <h2 style="font-size: 16px; font-weight: 900; margin: 0 0 4px 0;">*** TEST PRINT ***</h2>
+        <div style="font-size: 12px; font-weight: bold;">${settings.restaurantName}</div>
+        <div style="font-size: 10px;">Système Caisse POS</div>
+        <div style="border-top: 1px dashed #000; margin: 6px 0;"></div>
+        <div style="font-size: 14px; font-weight: 800; color: #000; padding: 4px; background: #eee;">
+          PRINTER OK ✅
+        </div>
+        <div style="margin: 4px 0; font-size: 10px;">
+          <div>Imprimante: ${settings.printerName}</div>
+          <div>Format: ${settings.paperSize}</div>
+          <div>Date: ${dateStr}</div>
+          <div>Heure: ${timeStr}</div>
+        </div>
+        <div style="border-top: 1px dashed #000; margin: 6px 0;"></div>
+        <div style="font-size: 9px;">Test de découpe et de communication thermique réussi.</div>
+      </div>
+    `;
   }
 
   /**
