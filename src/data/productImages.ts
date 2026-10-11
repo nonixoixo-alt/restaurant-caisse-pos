@@ -1,21 +1,97 @@
-// Curated high quality food photography matching the exact categories
-export const CATEGORY_IMAGES: Record<string, string> = {
-  tacos: 'https://images.unsplash.com/photo-1551504734-5ee1c4a1479b?auto=format&fit=crop&w=600&q=80',
-  plats: 'https://images.unsplash.com/photo-1544025162-d76694265947?auto=format&fit=crop&w=600&q=80',
-  chika: 'https://images.unsplash.com/photo-1529692236671-f1f6cf9683ba?auto=format&fit=crop&w=600&q=80',
-  panini: 'https://images.unsplash.com/photo-1528735602780-2552fd46c7af?auto=format&fit=crop&w=600&q=80',
-  pasticcio: 'https://images.unsplash.com/photo-1551183053-bf91a1d81141?auto=format&fit=crop&w=600&q=80',
-  gratine: 'https://images.unsplash.com/photo-1621996346565-e3d5d6281699?auto=format&fit=crop&w=600&q=80',
-  hamburger: 'https://images.unsplash.com/photo-1568901346375-23c9450c58cd?auto=format&fit=crop&w=600&q=80',
-  salade: 'https://images.unsplash.com/photo-1512621776951-a57141f2eefd?auto=format&fit=crop&w=600&q=80',
-  boissons: 'https://images.unsplash.com/photo-1513558161293-cdaf765ed2fd?auto=format&fit=crop&w=600&q=80',
-  menus: 'https://images.unsplash.com/photo-1594212699903-ec8a3eca50f5?auto=format&fit=crop&w=600&q=80',
-  'extra-box': 'https://images.unsplash.com/photo-1562967914-608f82629710?auto=format&fit=crop&w=600&q=80',
-  sandwich: 'https://images.unsplash.com/photo-1509722747041-616f39b57569?auto=format&fit=crop&w=600&q=80',
-  pizza: 'https://images.unsplash.com/photo-1513104890138-7c749659a591?auto=format&fit=crop&w=600&q=80',
+// Local product photos (100% offline).
+// Put the photos in:  src/assets/products/
+// Matching is tolerant: accents, spaces, "_" and "-", upper/lower case and common
+// spelling variants (kefta/kafta, nugget/nuggets/nuggette, krispi/krispy) are ignored.
+// Accepted file names for a product, e.g. "Cheese Burger":
+//   "Cheese Burger.jpg", "cheese-burger.jpg", "burger-cheese.jpg"
+// and for "Extra Box Dinde": "extra-box-dinde.jpg" or "extrabox-dinde.jpg".
+// If a product has no photo, a neutral placeholder with the category emoji is shown.
+
+export const CATEGORY_EMOJI: Record<string, string> = {
+  tacos: '🌮',
+  plats: '🍽️',
+  chika: '🍗',
+  panini: '🥪',
+  pasticcio: '🍝',
+  gratine: '🧀',
+  hamburger: '🍔',
+  salade: '🥗',
+  boissons: '🥤',
+  menus: '✨',
+  'extra-box': '📦',
+  sandwich: '🥖',
+  pizza: '🍕',
 };
 
-// Map each product or category to representative photos
-export function getProductImage(categoryId: string, _productName: string): string {
-  return CATEGORY_IMAGES[categoryId] || 'https://images.unsplash.com/photo-1555396273-367ea4eb4db5?auto=format&fit=crop&w=600&q=80';
+const slugify = (value: string): string =>
+  value
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/g, '-')
+    .replace(/^-+|-+$/g, '');
+
+// Unify common spelling variants so that "kefta" and "kafta" etc. match each other.
+const normalizeKey = (value: string): string =>
+  slugify(value)
+    .replace(/\bkefta\b/g, 'kafta')
+    .replace(/\bnuggets\b|\bnuggette\b|\bnuggettes\b/g, 'nugget')
+    .replace(/\bkrispy\b/g, 'krispi')
+    .replace(/\bshawarma\b|\bwarma\b/g, 'shwarma')
+    .replace(/-+/g, '-');
+
+// Vite bundles every photo found in src/assets/products at build time.
+const LOCAL_FILES = import.meta.glob(
+  '../assets/products/*.{jpg,jpeg,png,webp,JPG,JPEG,PNG,WEBP}',
+  { eager: true, query: '?url', import: 'default' }
+) as Record<string, string>;
+
+const IMAGE_BY_KEY: Record<string, string> = {};
+for (const [path, url] of Object.entries(LOCAL_FILES)) {
+  const fileName = path.split('/').pop() || '';
+  const baseName = fileName.replace(/\.[^.]+$/, '');
+  IMAGE_BY_KEY[normalizeKey(baseName)] = url;
+}
+
+// Words that name the category/family at the start of a product name.
+const FAMILY_WORDS = new Set([
+  'tacos', 'plat', 'chika', 'panini', 'pasticcio', 'gratine', 'burger', 'hamburger',
+  'salade', 'extra', 'box', 'sandwich', 'pizza', 'menu',
+]);
+
+// Names a category can have in file names.
+function categoryKeys(categoryId: string): string[] {
+  const keys = new Set<string>([categoryId, categoryId.replace(/-/g, '')]);
+  if (categoryId.endsWith('s')) keys.add(categoryId.slice(0, -1)); // plats -> plat
+  if (categoryId === 'hamburger') keys.add('burger');
+  return Array.from(keys);
+}
+
+function candidateKeys(categoryId: string, productName: string): string[] {
+  const full = normalizeKey(productName);
+  const tokens = full.split('-').filter(Boolean);
+  const rest = tokens.filter((t) => !FAMILY_WORDS.has(t)).join('-');
+  const out: string[] = [full];
+  for (const cat of categoryKeys(categoryId)) {
+    if (rest) out.push(normalizeKey(`${cat}-${rest}`));
+    out.push(normalizeKey(`${cat}-${full}`));
+  }
+  return out;
+}
+
+function placeholderImage(categoryId: string): string {
+  const emoji = CATEGORY_EMOJI[categoryId] || '🍴';
+  const svg =
+    `<svg xmlns='http://www.w3.org/2000/svg' width='400' height='300' viewBox='0 0 400 300'>` +
+    `<rect width='400' height='300' fill='#e4e4e7'/>` +
+    `<text x='200' y='175' font-size='110' text-anchor='middle'>${emoji}</text></svg>`;
+  return 'data:image/svg+xml;utf8,' + encodeURIComponent(svg);
+}
+
+// Kept with the same name/signature used by CaisseView and ProduitsView.
+export function getProductImage(categoryId: string, productName: string): string {
+  for (const key of candidateKeys(categoryId, productName)) {
+    if (IMAGE_BY_KEY[key]) return IMAGE_BY_KEY[key];
+  }
+  return placeholderImage(categoryId);
 }
