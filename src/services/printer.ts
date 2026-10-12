@@ -14,10 +14,13 @@ declare global {
     electronAPI?: {
       isElectron: boolean;
       getPrinters: () => Promise<{ name: string; isDefault: boolean }[]>;
-      printTicket: (htmlContent: string, options: { silent: boolean; deviceName?: string; landscape?: boolean }) => Promise<{ success: boolean; error?: string }>;
+      printTicket: (htmlContent: string, options: { silent: boolean; deviceName?: string; landscape?: boolean; paperWidthMm?: number }) => Promise<{ success: boolean; error?: string }>;
     };
   }
 }
+
+// Direct ESC/POS printing (big/bold text + cut between slips). Set to false to use HTML printing only.
+const USE_ESC_POS = true;
 
 type TextRow = string | { big: string };
 
@@ -160,25 +163,34 @@ export class ThermalPrinterService {
 </html>`;
   }
 
+  /** Joins several slips into one list (only used for browser preview / web fallback). */
+  private static combineSlips(slips: TextRow[][], settings: PrinterSettings): TextRow[] {
+    const sep = '-'.repeat(this.getCols(settings));
+    return slips.flatMap((slip, index) => (index === 0 ? slip : ['', sep, '', ...slip]));
+  }
+
   /**
-   * ONE continuous strip, TEXT ONLY:
-   *  1) CUSTOMER receipt (top)   2) KITCHEN ticket (bottom, if copies >= 2)
+   * Builds the slips of an order as text rows:
+   *  [0] customer receipt   [1] kitchen ticket (only if copies >= 2)
+   * Each slip is printed as its own piece, so the printer cuts between them.
    */
-  public static generateTicketCaisseHtml(order: Order, settings: PrinterSettings): string {
+  public static buildOrderSlips(order: Order, settings: PrinterSettings): TextRow[][] {
     const { dateStr, timeStr } = this.formatDateTime(order.createdAt);
     const c = this.getCols(settings);
     const bc = Math.floor(c / 2); // characters available on a double-size line
     const sep = '-'.repeat(c);
-    const rows: TextRow[] = [];
 
     const centered = (value: string): string[] => this.wrap(value, c).map((l) => this.center(l, c));
     const big = (value: string): { big: string }[] =>
       this.wrap(value, bc).map((l) => ({ big: this.center(l, bc) }));
 
+    // "Table 1" -> "1"  (so the title shows "TABLE 1" and never "TABLE Table 1")
+    const tableNo = String(order.tableNumber ?? '').replace(/^table\s*/i, '').trim();
+
     const typeLabel = order.orderType === 'livraison'
       ? 'LIVRAISON'
       : order.orderType === 'sur_place'
-        ? `SUR PLACE${order.tableNumber ? ` - TABLE ${order.tableNumber}` : ''}`
+        ? `SUR PLACE${tableNo ? ` - TABLE ${tableNo}` : ''}`
         : 'A EMPORTER';
 
     const paymentLabel = order.paymentMethod === 'especes'
@@ -195,7 +207,7 @@ export class ThermalPrinterService {
       return details;
     };
 
-    const deliveryRows = (): string[] =>
+    const delivery: string[] =
       order.orderType === 'livraison'
         ? [
             ...this.wrap(`Lieu : ${order.deliveryLocation || order.deliveryAddress || 'Non specifie'}`, c),
@@ -204,92 +216,168 @@ export class ThermalPrinterService {
         : [];
 
     const footer = settings.ticketFooterMessage || 'Merci pour votre commande !';
-    const includeKitchen = (settings.copies ?? 1) >= 2;
 
     // ============================ CUSTOMER RECEIPT ============================
-    rows.push(...big(typeLabel));
-    rows.push(...big((settings.restaurantName || 'Restaurant').toUpperCase()));
-    if (settings.restaurantAddress) rows.push(...centered(settings.restaurantAddress));
-    if (settings.restaurantPhone) rows.push(...centered(`Tel. : ${settings.restaurantPhone}`));
+    // No date, no "Type" line, no column titles, total shown only once.
+    const receipt: TextRow[] = [];
+    receipt.push(...big(typeLabel));
+    receipt.push(...big((settings.restaurantName || 'Restaurant').toUpperCase()));
+    if (settings.restaurantAddress) receipt.push(...centered(settings.restaurantAddress));
+    if (settings.restaurantPhone) receipt.push(...centered(`Tel. : ${settings.restaurantPhone}`));
 
-    rows.push(sep);
-    rows.push(this.lr('Commande :', String(order.orderNumber), c));
-    rows.push(...this.wrap(`Type : ${typeLabel}`, c));
-    rows.push(`Date : ${dateStr} - ${timeStr}`);
-
-    const delivery = deliveryRows();
+    receipt.push(sep);
+    receipt.push(this.lr('Commande :', String(order.orderNumber), c));
     if (delivery.length) {
-      rows.push(sep);
-      rows.push(...delivery);
+      receipt.push(sep);
+      receipt.push(...delivery);
     }
-
-    rows.push(sep);
-    rows.push(this.lr('Produit', 'Qte / Prix', c));
-    rows.push(sep);
+    receipt.push(sep);
 
     order.items.forEach((item, index) => {
-      rows.push(...this.wrap(String(item.productName).toUpperCase(), c));
-      itemDetails(item).forEach((detail) => rows.push(...this.wrap(`+ ${detail}`, c, '  ')));
-      rows.push(
+      receipt.push(...this.wrap(String(item.productName).toUpperCase(), c));
+      itemDetails(item).forEach((detail) => receipt.push(...this.wrap(`+ ${detail}`, c, '  ')));
+      receipt.push(
         this.lr(`  ${item.quantity} x ${this.money(item.unitPrice)}`, `${this.money(item.total)} DH`, c)
       );
-      if (index < order.items.length - 1) rows.push('');
+      if (index < order.items.length - 1) receipt.push('');
     });
 
-    rows.push(sep);
-    rows.push(this.lr('Sous-total', `${this.money(order.subtotal)} DH`, c));
+    receipt.push(sep);
     if (order.deliveryFee > 0) {
-      rows.push(this.lr('Frais livraison', `${this.money(order.deliveryFee)} DH`, c));
+      receipt.push(this.lr('Frais livraison', `${this.money(order.deliveryFee)} DH`, c));
     }
+    receipt.push(...this.bigPair('TOTAL TTC', `${this.money(order.total)} DH`, bc));
+    receipt.push(sep);
 
-    rows.push(sep);
-    rows.push(...this.bigPair('TOTAL TTC', `${this.money(order.total)} DH`, bc));
-    rows.push(sep);
-
-    rows.push(this.lr('Paiement', paymentLabel, c));
+    receipt.push(this.lr('Paiement', paymentLabel, c));
     if (order.amountReceived != null) {
-      rows.push(this.lr('Recu', `${this.money(order.amountReceived)} DH`, c));
-      rows.push(this.lr('Rendu', `${this.money(order.changeReturned)} DH`, c));
+      receipt.push(this.lr('Recu', `${this.money(order.amountReceived)} DH`, c));
+      receipt.push(this.lr('Rendu', `${this.money(order.changeReturned)} DH`, c));
     }
 
-    rows.push(sep);
-    rows.push(...centered(footer));
-    rows.push(this.center(`${dateStr} - ${timeStr}`, c));
+    receipt.push(sep);
+    receipt.push(...centered(footer));
+
+    const slips: TextRow[][] = [receipt];
 
     // ============================= KITCHEN TICKET =============================
-    if (includeKitchen) {
-      rows.push('');
-      rows.push(this.titled('TICKET CUISINE', c));
-      rows.push('');
-      rows.push(...big(typeLabel));
-      rows.push(this.center(`Commande : ${order.orderNumber}`, c));
+    // Products only (no column titles). Date and cashier appear here only.
+    if ((settings.copies ?? 1) >= 2) {
+      const kitchen: TextRow[] = [];
+      kitchen.push(this.titled('TICKET CUISINE', c));
+      kitchen.push(...big(typeLabel));
+      kitchen.push(this.center(`Commande : ${order.orderNumber}`, c));
       if (delivery.length) {
-        rows.push(sep);
-        rows.push(...delivery);
+        kitchen.push(sep);
+        kitchen.push(...delivery);
       }
-
-      rows.push(sep);
-      rows.push(this.lr('Qte', 'Produit / Details', c));
-      rows.push(sep);
+      kitchen.push(sep);
 
       order.items.forEach((item, index) => {
-        rows.push(...this.wrap(`${item.quantity} x ${String(item.productName).toUpperCase()}`, bc, '')
-          .map((l) => ({ big: l })));
-        itemDetails(item).forEach((detail) => rows.push(...this.wrap(`+ ${detail}`, c, '    ')));
-        if (index < order.items.length - 1) rows.push('');
+        kitchen.push(
+          ...this.wrap(`${item.quantity} x ${String(item.productName).toUpperCase()}`, bc).map((l) => ({ big: l }))
+        );
+        itemDetails(item).forEach((detail) => kitchen.push(...this.wrap(`+ ${detail}`, c, '    ')));
+        if (index < order.items.length - 1) kitchen.push('');
       });
 
       if (order.notes) {
-        rows.push(sep);
-        rows.push(...this.wrap(`NOTE : ${order.notes}`, c));
+        kitchen.push(sep);
+        kitchen.push(...this.wrap(`NOTE : ${order.notes}`, c));
       }
 
-      rows.push(sep);
-      rows.push('Caissier : CAISSIER');
-      rows.push(`${dateStr} - ${timeStr}`);
+      kitchen.push(sep);
+      kitchen.push(`Date : ${dateStr} - ${timeStr}`);
+      kitchen.push(...big('CAISSIER'));
+      slips.push(kitchen);
     }
 
-    return this.renderDoc(rows, settings);
+    return slips;
+  }
+
+  /** HTML of the whole order (customer + kitchen) - kept for previews. */
+  public static generateTicketCaisseHtml(order: Order, settings: PrinterSettings): string {
+    return this.renderDoc(this.combineSlips(this.buildOrderSlips(order, settings), settings), settings);
+  }
+
+  /** Daily report (Rapport Z) as text rows. */
+  public static buildDailyReportRows(report: DailyReport, settings: PrinterSettings): TextRow[] {
+    const c = this.getCols(settings);
+    const bc = Math.floor(c / 2);
+    const sep = '-'.repeat(c);
+    const m = (value: unknown): string => `${this.money(value)} DH`;
+    const centered = (value: string): string[] => this.wrap(value, c).map((l) => this.center(l, c));
+    const big = (value: string): { big: string }[] =>
+      this.wrap(value, bc).map((l) => ({ big: this.center(l, bc) }));
+
+    return [
+      ...big('RAPPORT JOURNALIER (Z)'),
+      ...centered(settings.restaurantName || 'Restaurant'),
+      ...centered(`Date d'activite : ${report.businessDate}`),
+      sep,
+
+      'LIVRAISON',
+      this.lr('Commandes', String(report.livraison.count), c),
+      this.lr('Produits', m(report.livraison.subtotal), c),
+      this.lr('Frais livraison', m(report.livraison.deliveryFees), c),
+      this.lr('Sous-total', m(report.livraison.total), c),
+      sep,
+
+      'A EMPORTER',
+      this.lr('Commandes', String(report.aEmporter.count), c),
+      this.lr('Total', m(report.aEmporter.total), c),
+      sep,
+
+      'SUR PLACE',
+      this.lr('Commandes', String(report.surPlace.count), c),
+      this.lr('Total', m(report.surPlace.total), c),
+      sep,
+
+      ...this.bigPair('TOTAL GENERAL', m(report.totalGeneral), bc),
+      this.lr('Nombre de tickets', String(report.ordersCount), c),
+      sep,
+
+      'REPARTITION PAIEMENTS',
+      this.lr('Especes', m(report.paymentBreakdown.especes), c),
+      this.lr('Carte bancaire', m(report.paymentBreakdown.carte), c),
+      this.lr('Virement', m(report.paymentBreakdown.virement), c),
+      sep,
+
+      ...centered('*** CLOTURE DE CAISSE ***'),
+    ];
+  }
+
+  public static generateDailyReportHtml(report: DailyReport, settings: PrinterSettings): string {
+    return this.renderDoc(this.buildDailyReportRows(report, settings), settings);
+  }
+
+  /** Test slip as text rows. */
+  public static buildTestRows(settings: PrinterSettings): TextRow[] {
+    const { dateStr, timeStr } = this.formatDateTime(new Date().toISOString());
+    const c = this.getCols(settings);
+    const bc = Math.floor(c / 2);
+    const sep = '-'.repeat(c);
+    const centered = (value: string): string[] => this.wrap(value, c).map((l) => this.center(l, c));
+    const big = (value: string): { big: string }[] =>
+      this.wrap(value, bc).map((l) => ({ big: this.center(l, bc) }));
+
+    return [
+      ...big('*** TEST PRINT ***'),
+      ...centered(settings.restaurantName || 'Restaurant'),
+      ...centered('Systeme Caisse POS'),
+      sep,
+      ...big('PRINTER OK'),
+      ...this.wrap(`Imprimante : ${settings.printerName}`, c),
+      `Format : ${settings.paperSize}`,
+      `Date : ${dateStr}`,
+      `Heure : ${timeStr}`,
+      sep,
+      ...centered('Test de decoupe et de communication thermique reussi.'),
+    ];
+  }
+
+  public static generateTestPrintHtml(settings: PrinterSettings): string {
+    return this.renderDoc(this.buildTestRows(settings), settings);
   }
 
   /**
@@ -391,94 +479,92 @@ export class ThermalPrinterService {
     `;
   }
 
+  // ---------------------------------------------------------------------------
+  // PRINTING
+  // ---------------------------------------------------------------------------
+
   /**
-   * Daily Report (Rapport Z) - TEXT ONLY
+   * Converts the slips to raw ESC/POS bytes (base64, prefixed with "ESCPOS:").
+   * - normal rows: plain text
+   * - big rows: double size + bold
+   * - after EACH slip: feed 4 lines + partial cut  => customer receipt and kitchen
+   *   ticket come out as two separate pieces, and the paper never runs long.
    */
-  public static generateDailyReportHtml(report: DailyReport, settings: PrinterSettings): string {
-    const c = this.getCols(settings);
-    const bc = Math.floor(c / 2);
-    const sep = '-'.repeat(c);
-    const m = (value: unknown): string => `${this.money(value)} DH`;
-    const centered = (value: string): string[] => this.wrap(value, c).map((l) => this.center(l, c));
-    const big = (value: string): { big: string }[] =>
-      this.wrap(value, bc).map((l) => ({ big: this.center(l, bc) }));
+  private static escPosPayload(slips: TextRow[][]): string {
+    const bytes: number[] = [0x1b, 0x40, 0x1b, 0x32, 0x1b, 0x61, 0x00]; // init, default spacing, left align
+    const push = (text: string) => {
+      for (let i = 0; i < text.length; i++) {
+        const code = text.charCodeAt(i);
+        bytes.push(code >= 32 && code < 127 ? code : 0x3f);
+      }
+    };
 
-    const rows: TextRow[] = [
-      ...big('RAPPORT JOURNALIER (Z)'),
-      ...centered(settings.restaurantName || 'Restaurant'),
-      ...centered(`Date d'activite : ${report.businessDate}`),
-      sep,
+    for (const slip of slips) {
+      for (const row of slip) {
+        if (typeof row === 'string') {
+          push(row);
+          bytes.push(0x0a);
+        } else {
+          bytes.push(0x1b, 0x45, 0x01, 0x1d, 0x21, 0x11); // bold on + double width/height
+          push(row.big);
+          bytes.push(0x0a, 0x1d, 0x21, 0x00, 0x1b, 0x45, 0x00); // back to normal
+        }
+      }
+      bytes.push(0x1b, 0x64, 0x04, 0x1d, 0x56, 0x42, 0x00); // feed 4 lines, then cut
+    }
 
-      'LIVRAISON',
-      this.lr('Commandes', String(report.livraison.count), c),
-      this.lr('Produits', m(report.livraison.subtotal), c),
-      this.lr('Frais livraison', m(report.livraison.deliveryFees), c),
-      this.lr('Sous-total', m(report.livraison.total), c),
-      sep,
-
-      'A EMPORTER',
-      this.lr('Commandes', String(report.aEmporter.count), c),
-      this.lr('Total', m(report.aEmporter.total), c),
-      sep,
-
-      'SUR PLACE',
-      this.lr('Commandes', String(report.surPlace.count), c),
-      this.lr('Total', m(report.surPlace.total), c),
-      sep,
-
-      ...this.bigPair('TOTAL GENERAL', m(report.totalGeneral), bc),
-      this.lr('Nombre de tickets', String(report.ordersCount), c),
-      sep,
-
-      'REPARTITION PAIEMENTS',
-      this.lr('Especes', m(report.paymentBreakdown.especes), c),
-      this.lr('Carte bancaire', m(report.paymentBreakdown.carte), c),
-      this.lr('Virement', m(report.paymentBreakdown.virement), c),
-      sep,
-
-      ...centered('*** CLOTURE DE CAISSE ***'),
-    ];
-
-    return this.renderDoc(rows, settings);
+    let binary = '';
+    for (let i = 0; i < bytes.length; i++) binary += String.fromCharCode(bytes[i]);
+    return `ESCPOS:${btoa(binary)}`;
   }
 
   /**
-   * TEST PRINT slip - TEXT ONLY
+   * Sends the slips through Electron. Returns null when not running inside Electron.
+   * 1) ESC/POS direct (big text, bold, cut between slips)
+   * 2) fallback: one HTML print job per slip
    */
-  public static generateTestPrintHtml(settings: PrinterSettings): string {
-    const { dateStr, timeStr } = this.formatDateTime(new Date().toISOString());
-    const c = this.getCols(settings);
-    const bc = Math.floor(c / 2);
-    const sep = '-'.repeat(c);
-    const centered = (value: string): string[] => this.wrap(value, c).map((l) => this.center(l, c));
-    const big = (value: string): { big: string }[] =>
-      this.wrap(value, bc).map((l) => ({ big: this.center(l, bc) }));
+  private static async printSlips(slips: TextRow[][], settings: PrinterSettings): Promise<PrintResult | null> {
+    const api = typeof window !== 'undefined' ? window.electronAPI : undefined;
+    if (!api?.printTicket) return null;
 
-    const rows: TextRow[] = [
-      ...big('*** TEST PRINT ***'),
-      ...centered(settings.restaurantName || 'Restaurant'),
-      ...centered('Systeme Caisse POS'),
-      sep,
-      ...big('PRINTER OK'),
-      ...this.wrap(`Imprimante : ${settings.printerName}`, c),
-      `Format : ${settings.paperSize}`,
-      `Date : ${dateStr}`,
-      `Heure : ${timeStr}`,
-      sep,
-      ...centered('Test de decoupe et de communication thermique reussi.'),
-    ];
+    if (USE_ESC_POS) {
+      try {
+        const raw = await api.printTicket(this.escPosPayload(slips), {
+          silent: true,
+          deviceName: settings.printerName,
+        });
+        if (raw.success) return { success: true };
+        console.warn('ESC/POS printing failed, falling back to HTML:', raw.error);
+      } catch (err) {
+        console.warn('ESC/POS printing failed, falling back to HTML:', err);
+      }
+    }
 
-    return this.renderDoc(rows, settings);
+    const paperWidthMm = settings.paperSize === '58mm' ? 58 : 80;
+    try {
+      for (const slip of slips) {
+        const res = await api.printTicket(this.renderDoc(slip, settings), {
+          silent: true,
+          deviceName: settings.printerName,
+          paperWidthMm,
+        });
+        if (!res.success) {
+          return { success: false, error: res.error || 'Erreur inconnue de la file de spool Windows.' };
+        }
+      }
+      return { success: true };
+    } catch (err) {
+      return { success: false, error: (err as Error).message || 'Échec de transmission vers le pilote Windows.' };
+    }
   }
 
   /**
-   * Core print method: handles Windows Electron direct printing,
-   * hardware disconnection detection, and browser print fallback.
+   * Core print method: customer receipt and kitchen ticket are printed as two
+   * separate slips (the printer cuts between them).
    */
-  public static async printOrder(order: Order, options?: { forceLandscape?: boolean }): Promise<PrintResult> {
+  public static async printOrder(order: Order, _options?: { forceLandscape?: boolean }): Promise<PrintResult> {
     const settings = storage.getPrinterSettings();
 
-    // Check if printer is simulated as disconnected or offline
     if (!settings.printerConnected) {
       return {
         success: false,
@@ -487,56 +573,24 @@ export class ThermalPrinterService {
       };
     }
 
-    const isLandscape = options?.forceLandscape ?? (order.orderType === 'livraison' && settings.landscapeLivraison);
-    const html = isLandscape
-      ? this.generateBonLivraisonLandscapeHtml(order, settings)
-      : this.generateTicketCaisseHtml(order, settings);
+    const slips = this.buildOrderSlips(order, settings);
+    const result = await this.printSlips(slips, settings);
 
-    // If running in Desktop Electron with native Windows printer API
-    if (typeof window !== 'undefined' && window.electronAPI?.printTicket) {
-      try {
-        const electronResult = await window.electronAPI.printTicket(html, {
-          silent: true,
-          deviceName: settings.printerName,
-          landscape: isLandscape,
-        });
-
-        if (electronResult.success) {
-          await storage.markOrderPrinted(order.id, true);
-          return { success: true, orderId: order.id };
-        } else {
-          return {
-            success: false,
-            error: electronResult.error || 'Erreur inconnue de la file de spool Windows.',
-            orderId: order.id,
-          };
-        }
-      } catch (err) {
-        return {
-          success: false,
-          error: (err as Error).message || 'Échec de transmission vers le pilote Windows.',
-          orderId: order.id,
-        };
+    if (result) {
+      if (result.success) {
+        await storage.markOrderPrinted(order.id, true);
+        return { success: true, orderId: order.id };
       }
+      return { success: false, error: result.error, orderId: order.id };
     }
 
-    // Web / AI Studio Container Print Bridge:
-    // Directly process silent print spooling without triggering browser print preview dialog
+    // Web / AI Studio container print bridge (no Electron)
     try {
-      this.injectHtmlIntoPrintArea(html, isLandscape);
+      this.injectHtmlIntoPrintArea(this.renderDoc(this.combineSlips(slips, settings), settings), false);
       await storage.markOrderPrinted(order.id, true);
-
-      return {
-        success: true,
-        orderId: order.id,
-        simulated: true,
-      };
+      return { success: true, orderId: order.id, simulated: true };
     } catch (err) {
-      return {
-        success: false,
-        error: (err as Error).message,
-        orderId: order.id,
-      };
+      return { success: false, error: (err as Error).message, orderId: order.id };
     }
   }
 
@@ -553,34 +607,12 @@ export class ThermalPrinterService {
       };
     }
 
-    const html = this.generateDailyReportHtml(report, settings);
-
-    if (typeof window !== 'undefined' && window.electronAPI?.printTicket) {
-      try {
-        const electronResult = await window.electronAPI.printTicket(html, {
-          silent: true,
-          deviceName: settings.printerName,
-          landscape: false,
-        });
-
-        if (electronResult.success) {
-          return { success: true };
-        } else {
-          return {
-            success: false,
-            error: electronResult.error || 'Erreur inconnue lors de la transmission du rapport.',
-          };
-        }
-      } catch (err) {
-        return {
-          success: false,
-          error: (err as Error).message || "Échec d'impression du rapport.",
-        };
-      }
-    }
+    const slips = [this.buildDailyReportRows(report, settings)];
+    const result = await this.printSlips(slips, settings);
+    if (result) return result;
 
     try {
-      this.injectHtmlIntoPrintArea(html, false);
+      this.injectHtmlIntoPrintArea(this.renderDoc(slips[0], settings), false);
       if (typeof window !== 'undefined') {
         window.print();
       }
@@ -603,18 +635,12 @@ export class ThermalPrinterService {
       };
     }
 
-    const html = this.generateTestPrintHtml(settings);
-
-    if (typeof window !== 'undefined' && window.electronAPI?.printTicket) {
-      return await window.electronAPI.printTicket(html, {
-        silent: true,
-        deviceName: settings.printerName,
-        landscape: false,
-      });
-    }
+    const slips = [this.buildTestRows(settings)];
+    const result = await this.printSlips(slips, settings);
+    if (result) return result;
 
     try {
-      this.injectHtmlIntoPrintArea(html, false);
+      this.injectHtmlIntoPrintArea(this.renderDoc(slips[0], settings), false);
       if (typeof window !== 'undefined') {
         window.print();
       }
