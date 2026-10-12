@@ -19,6 +19,8 @@ declare global {
   }
 }
 
+type TextRow = string | { big: string };
+
 export class ThermalPrinterService {
   /**
    * Format date & time nicely for thermal slip
@@ -37,36 +39,150 @@ export class ThermalPrinterService {
     };
   }
 
+  // ---------------------------------------------------------------------------
+  // TEXT-ONLY RECEIPT ENGINE
+  // Everything is plain monospace text: fixed number of characters per line,
+  // separators made of dashes, no borders, no black blocks, no flex layout.
+  // ---------------------------------------------------------------------------
+
+  /** Characters per line. Lower these numbers if lines wrap on your printer. */
+  private static getCols(settings: PrinterSettings): number {
+    return settings.paperSize === '58mm' ? 32 : 42;
+  }
+
+  /** Removes accents and special symbols so nothing prints as garbage. */
+  private static ascii(value: unknown): string {
+    return String(value ?? '')
+      .normalize('NFD')
+      .replace(/[\u0300-\u036f]/g, '')
+      .replace(/×/g, 'x')
+      .replace(/[’‘]/g, "'")
+      .replace(/[“”]/g, '"')
+      .replace(/[œŒ]/g, 'oe')
+      .replace(/\s+/g, ' ')
+      .trim();
+  }
+
+  private static esc(value: string): string {
+    return value.replace(/[&<>"']/g, (char) => ({
+      '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;',
+    }[char] as string));
+  }
+
+  private static money(value: unknown): string {
+    const n = Number(value ?? 0);
+    return (Number.isFinite(n) ? n : 0).toFixed(2);
+  }
+
+  /** Wraps text on word boundaries to a fixed width. */
+  private static wrap(text: string, width: number, indent = ''): string[] {
+    const room = Math.max(width - indent.length, 1);
+    const words = this.ascii(text).split(' ').filter(Boolean);
+    const out: string[] = [];
+    let cur = '';
+    const flush = () => { if (cur) out.push(cur); cur = ''; };
+
+    for (let w of words) {
+      while (w.length > room) {
+        flush();
+        out.push(indent + w.slice(0, room));
+        w = w.slice(room);
+      }
+      if (!cur) cur = indent + w;
+      else if ((cur + ' ' + w).length <= width) cur += ' ' + w;
+      else { flush(); cur = indent + w; }
+    }
+    flush();
+    return out.length ? out : [''];
+  }
+
+  private static center(text: string, width: number): string {
+    const t = this.ascii(text).slice(0, width);
+    return ' '.repeat(Math.floor((width - t.length) / 2)) + t;
+  }
+
+  /** Left text + right text on the same line (name ........ price). */
+  private static lr(left: string, right: string, width: number): string {
+    const r = this.ascii(right);
+    let l = (left.match(/^ */) as RegExpMatchArray)[0] + this.ascii(left);
+    const room = width - r.length - 1;
+    if (l.length > room) l = l.slice(0, Math.max(room, 0));
+    return l + ' '.repeat(Math.max(width - l.length - r.length, 1)) + r;
+  }
+
+  /** Dashed line with a title in the middle:  ------ TITLE ------ */
+  private static titled(text: string, width: number): string {
+    const t = ` ${this.ascii(text)} `;
+    const total = Math.max(width - t.length, 2);
+    const left = Math.floor(total / 2);
+    return '-'.repeat(left) + t + '-'.repeat(total - left);
+  }
+
+  /** Double-size line with left/right text; falls back to two lines if too long. */
+  private static bigPair(left: string, right: string, bigWidth: number): { big: string }[] {
+    const l = this.ascii(left);
+    const r = this.ascii(right);
+    return l.length + 1 + r.length <= bigWidth
+      ? [{ big: this.lr(l, r, bigWidth) }]
+      : [{ big: this.center(l, bigWidth) }, { big: this.center(r, bigWidth) }];
+  }
+
+  /** Turns the list of text rows into a printable HTML page (monospace only). */
+  private static renderDoc(rows: TextRow[], settings: PrinterSettings): string {
+    const is58 = settings.paperSize === '58mm';
+    const cols = this.getCols(settings);
+    const fontSize = is58 ? 9 : 10.5;
+
+    const body = rows
+      .map((row) =>
+        typeof row === 'string'
+          ? `<div class="l">${this.esc(row) || ' '}</div>`
+          : `<div class="l big">${this.esc(row.big) || ' '}</div>`
+      )
+      .join('');
+
+    return `<!doctype html>
+<html lang="fr">
+<head>
+<meta charset="UTF-8">
+<style>
+  @page { margin: 0; size: auto; }
+  html, body { margin: 0; padding: 0; background: #fff; color: #000; }
+  body { font-family: "Courier New", Courier, monospace; font-weight: 700; font-size: ${fontSize}px; line-height: 1.2; -webkit-print-color-adjust: exact; print-color-adjust: exact; }
+  .ticket { width: ${cols}ch; margin: 0 auto; padding: 2mm 0 6mm; }
+  .l { white-space: pre; }
+  .big { font-size: ${fontSize * 2}px; line-height: 1.1; }
+</style>
+</head>
+<body>
+  <main class="ticket">${body}</main>
+</body>
+</html>`;
+  }
+
   /**
-   * Generates the thermal HTML for ONE continuous strip containing TWO tickets:
-   *  1) KITCHEN ticket (top)  2) CUSTOMER receipt (bottom)
-   * separated by a perforation / cut line (✂ - - - -). Printed in a single job.
-   * Inline styles only (the hidden print window has no Tailwind CSS).
+   * ONE continuous strip, TEXT ONLY:
+   *  1) CUSTOMER receipt (top)   2) KITCHEN ticket (bottom, if copies >= 2)
    */
   public static generateTicketCaisseHtml(order: Order, settings: PrinterSettings): string {
     const { dateStr, timeStr } = this.formatDateTime(order.createdAt);
-    const is58 = settings.paperSize === '58mm';
-    const paperWidth = is58 ? '58mm' : '80mm';
-    const base = is58 ? 10 : 12;
+    const c = this.getCols(settings);
+    const bc = Math.floor(c / 2); // characters available on a double-size line
+    const sep = '-'.repeat(c);
+    const rows: TextRow[] = [];
 
-    const escapeHtml = (value: unknown): string =>
-      String(value ?? '').replace(/[&<>"']/g, (char) => ({
-        '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;',
-      }[char] as string));
-    const money = (value: number | string | undefined | null): string => {
-      const n = Number(value ?? 0);
-      return (Number.isFinite(n) ? n : 0).toFixed(2);
-    };
+    const centered = (value: string): string[] => this.wrap(value, c).map((l) => this.center(l, c));
+    const big = (value: string): { big: string }[] =>
+      this.wrap(value, bc).map((l) => ({ big: this.center(l, bc) }));
 
-    // The order type is the receipt heading, not a fixed restaurant-system label.
     const typeLabel = order.orderType === 'livraison'
       ? 'LIVRAISON'
       : order.orderType === 'sur_place'
-        ? `SUR PLACE${order.tableNumber ? ` - TABLE ${escapeHtml(order.tableNumber)}` : ''}`
-        : 'À EMPORTER';
+        ? `SUR PLACE${order.tableNumber ? ` - TABLE ${order.tableNumber}` : ''}`
+        : 'A EMPORTER';
 
     const paymentLabel = order.paymentMethod === 'especes'
-      ? 'Espèces'
+      ? 'Especes'
       : order.paymentMethod === 'carte'
         ? 'Carte bancaire'
         : 'Virement';
@@ -79,134 +195,101 @@ export class ThermalPrinterService {
       return details;
     };
 
-    const receiptItems = order.items.map((item) => {
-      const details = itemDetails(item);
-      const detailsHtml = details.length
-        ? `<div class="item-details">${details.map((detail) => `<div>+ ${escapeHtml(detail)}</div>`).join('')}</div>`
-        : '';
-      return `
-        <div class="receipt-item">
-          <div class="item-name"><span class="qty">${escapeHtml(item.quantity)} ×</span> <span>${escapeHtml(item.productName)}</span></div>
-          ${detailsHtml}
-          <div class="item-price"><span>${escapeHtml(item.quantity)} × ${money(item.unitPrice)} DH</span><strong>${money(item.total)} DH</strong></div>
-        </div>`;
-    }).join('');
+    const deliveryRows = (): string[] =>
+      order.orderType === 'livraison'
+        ? [
+            ...this.wrap(`Lieu : ${order.deliveryLocation || order.deliveryAddress || 'Non specifie'}`, c),
+            ...this.wrap(`Tel. : ${order.customerPhone || 'Non specifie'}`, c),
+          ]
+        : [];
 
-    const kitchenItems = order.items.map((item) => {
-      const details = itemDetails(item);
-      return `
-        <div class="kitchen-item">
-          <span class="kitchen-qty">${escapeHtml(item.quantity)}</span>
-          <div class="kitchen-product">
-            <div class="kitchen-name">${escapeHtml(item.productName)}</div>
-            ${details.length ? `<div class="kitchen-details">${details.map((detail) => `<div>+ ${escapeHtml(detail)}</div>`).join('')}</div>` : ''}
-          </div>
-        </div>`;
-    }).join('');
-
-    const deliveryInfo = order.orderType === 'livraison'
-      ? `<div class="delivery-info">
-          <div>Lieu : ${escapeHtml(order.deliveryLocation || order.deliveryAddress || 'Non spécifié')}</div>
-          <div>Tél. : ${escapeHtml(order.customerPhone || 'Non spécifié')}</div>
-        </div>`
-      : '';
-
-    const notesHtml = order.notes
-      ? `<div class="notes"><strong>NOTE :</strong> ${escapeHtml(order.notes)}</div>`
-      : '';
-
-    const restaurantName = escapeHtml(settings.restaurantName || 'Restaurant');
-    const restaurantAddress = settings.restaurantAddress ? `<div>${escapeHtml(settings.restaurantAddress)}</div>` : '';
-    const restaurantPhone = settings.restaurantPhone ? `<div>Tél. : ${escapeHtml(settings.restaurantPhone)}</div>` : '';
-    const footer = settings.ticketFooterMessage ? escapeHtml(settings.ticketFooterMessage) : 'Merci pour votre commande !';
+    const footer = settings.ticketFooterMessage || 'Merci pour votre commande !';
     const includeKitchen = (settings.copies ?? 1) >= 2;
 
-    // One HTML document and one print job: customer receipt first, kitchen slip below.
-    // Keep this monochrome and use simple block layout for better thermal-driver compatibility.
-    return `<!doctype html>
-<html lang="fr">
-<head>
-<meta charset="UTF-8">
-<meta name="viewport" content="width=device-width, initial-scale=1">
-<style>
-  @page { margin: 0; size: auto; }
-  * { box-sizing: border-box; }
-  html, body { margin: 0; padding: 0; width: 100%; background: #fff; color: #000; }
-  body { font-family: "Courier New", Courier, monospace; font-size: ${base}px; line-height: 1.25; -webkit-print-color-adjust: exact; print-color-adjust: exact; }
-  .ticket { width: 100%; max-width: ${paperWidth}; margin: 0 auto; padding: 2mm; background: #fff; overflow-wrap: anywhere; }
-  .center { text-align: center; }
-  .restaurant-name { font-size: ${base + 5}px; font-weight: 900; text-transform: uppercase; margin-bottom: 2px; }
-  .restaurant-meta { font-size: ${base - 1}px; }
-  .order-type { font-size: ${base + 3}px; font-weight: 900; text-align: center; text-transform: uppercase; margin: 5px 0 3px; }
-  .dash { border: 0; border-top: 1px dashed #000; height: 0; margin: 6px 0; }
-  .meta-row { margin: 2px 0; }
-  .delivery-info { border-top: 1px dashed #000; border-bottom: 1px dashed #000; padding: 4px 0; margin: 5px 0; font-weight: 700; }
-  .column-head { display: flex; justify-content: space-between; gap: 4px; font-weight: 900; border-top: 1px dashed #000; border-bottom: 1px dashed #000; padding: 4px 0; }
-  .receipt-item { padding: 4px 0; border-bottom: 1px dashed #777; }
-  .item-name { display: flex; gap: 4px; font-weight: 700; text-transform: uppercase; }
-  .qty { white-space: nowrap; }
-  .item-details { padding-left: 12px; font-size: ${base - 1}px; }
-  .item-price { display: flex; justify-content: space-between; gap: 5px; font-size: ${base - 1}px; margin-top: 2px; }
-  .totals { margin-top: 6px; }
-  .total-row { display: flex; justify-content: space-between; gap: 6px; margin: 3px 0; }
-  .grand-total { font-size: ${base + 3}px; font-weight: 900; padding: 5px 0; border-top: 2px solid #000; border-bottom: 2px solid #000; }
-  .footer { text-align: center; margin-top: 7px; }
-  .kitchen-divider { margin: 10px 0 7px; border-top: 2px dashed #000; padding-top: 6px; text-align: center; font-size: ${base + 1}px; font-weight: 900; }
-  .kitchen-title { text-align: center; font-size: ${base + 2}px; font-weight: 900; margin: 4px 0; }
-  .kitchen-type { text-align: center; font-weight: 700; margin-bottom: 5px; }
-  .kitchen-item { display: flex; align-items: flex-start; gap: 7px; border-top: 1px dashed #000; padding: 6px 2px; }
-  .kitchen-qty { min-width: 24px; text-align: center; font-size: ${base + 7}px; line-height: 1.1; font-weight: 900; }
-  .kitchen-product { flex: 1; min-width: 0; }
-  .kitchen-name { font-size: ${base + 5}px; font-weight: 900; text-transform: uppercase; overflow-wrap: anywhere; }
-  .kitchen-details { font-size: ${base}px; font-weight: 700; padding-left: 3px; }
-  .notes { border: 1px dashed #000; padding: 4px; margin-top: 5px; overflow-wrap: anywhere; }
-  .small { font-size: ${base - 1}px; }
-</style>
-</head>
-<body>
-  <main class="ticket">
-    <header class="center">
-      <div class="order-type">${typeLabel}</div>
-      <div class="restaurant-name">${restaurantName}</div>
-      <div class="restaurant-meta">${restaurantAddress}${restaurantPhone}</div>
-    </header>
+    // ============================ CUSTOMER RECEIPT ============================
+    rows.push(...big(typeLabel));
+    rows.push(...big((settings.restaurantName || 'Restaurant').toUpperCase()));
+    if (settings.restaurantAddress) rows.push(...centered(settings.restaurantAddress));
+    if (settings.restaurantPhone) rows.push(...centered(`Tel. : ${settings.restaurantPhone}`));
 
-    <hr class="dash">
-    <div class="meta-row"><strong>Commande :</strong> ${escapeHtml(order.orderNumber)}</div>
-    <div class="meta-row"><strong>Type :</strong> ${typeLabel}</div>
-    <div class="meta-row"><strong>Date :</strong> ${dateStr} - ${timeStr}</div>
-    ${deliveryInfo}
+    rows.push(sep);
+    rows.push(this.lr('Commande :', String(order.orderNumber), c));
+    rows.push(...this.wrap(`Type : ${typeLabel}`, c));
+    rows.push(`Date : ${dateStr} - ${timeStr}`);
 
-    <div class="column-head"><span>Produit</span><span>Qté / Prix</span></div>
-    ${receiptItems}
+    const delivery = deliveryRows();
+    if (delivery.length) {
+      rows.push(sep);
+      rows.push(...delivery);
+    }
 
-    <section class="totals">
-      <div class="total-row"><span>Sous-total</span><span>${money(order.subtotal)} DH</span></div>
-      ${order.deliveryFee > 0 ? `<div class="total-row"><span>Frais livraison</span><span>${money(order.deliveryFee)} DH</span></div>` : ''}
-      <div class="total-row grand-total"><span>TOTAL TTC</span><span>${money(order.total)} DH</span></div>
-      <div class="total-row"><span>Paiement</span><strong>${paymentLabel}</strong></div>
-      ${order.amountReceived != null ? `<div class="total-row"><span>Reçu</span><span>${money(order.amountReceived)} DH</span></div><div class="total-row"><span>Rendu</span><span>${money(order.changeReturned)} DH</span></div>` : ''}
-    </section>
+    rows.push(sep);
+    rows.push(this.lr('Produit', 'Qte / Prix', c));
+    rows.push(sep);
 
-    <hr class="dash">
-    <div class="footer">${footer}<div class="small">${dateStr} - ${timeStr}</div></div>
+    order.items.forEach((item, index) => {
+      rows.push(...this.wrap(String(item.productName).toUpperCase(), c));
+      itemDetails(item).forEach((detail) => rows.push(...this.wrap(`+ ${detail}`, c, '  ')));
+      rows.push(
+        this.lr(`  ${item.quantity} x ${this.money(item.unitPrice)}`, `${this.money(item.total)} DH`, c)
+      );
+      if (index < order.items.length - 1) rows.push('');
+    });
 
-    ${includeKitchen ? `
-      <section class="kitchen-section">
-        <div class="kitchen-divider">TICKET CUISINE</div>
-        <div class="kitchen-title">MERCI POUR VOTRE VISITE</div>
-        <div class="kitchen-type">${typeLabel}</div>
-        ${deliveryInfo}
-        ${kitchenItems}
-        ${notesHtml}
-        <hr class="dash">
-        <div class="meta-row"><strong>Caissier :</strong> CAISSIER</div>
-        <div class="meta-row"><strong>${dateStr} - ${timeStr}</strong></div>
-      </section>` : ''}
-    <div style="height: 4mm;"></div>
-  </main>
-</body>
-</html>`;
+    rows.push(sep);
+    rows.push(this.lr('Sous-total', `${this.money(order.subtotal)} DH`, c));
+    if (order.deliveryFee > 0) {
+      rows.push(this.lr('Frais livraison', `${this.money(order.deliveryFee)} DH`, c));
+    }
+
+    rows.push(sep);
+    rows.push(...this.bigPair('TOTAL TTC', `${this.money(order.total)} DH`, bc));
+    rows.push(sep);
+
+    rows.push(this.lr('Paiement', paymentLabel, c));
+    if (order.amountReceived != null) {
+      rows.push(this.lr('Recu', `${this.money(order.amountReceived)} DH`, c));
+      rows.push(this.lr('Rendu', `${this.money(order.changeReturned)} DH`, c));
+    }
+
+    rows.push(sep);
+    rows.push(...centered(footer));
+    rows.push(this.center(`${dateStr} - ${timeStr}`, c));
+
+    // ============================= KITCHEN TICKET =============================
+    if (includeKitchen) {
+      rows.push('');
+      rows.push(this.titled('TICKET CUISINE', c));
+      rows.push('');
+      rows.push(...big(typeLabel));
+      rows.push(this.center(`Commande : ${order.orderNumber}`, c));
+      if (delivery.length) {
+        rows.push(sep);
+        rows.push(...delivery);
+      }
+
+      rows.push(sep);
+      rows.push(this.lr('Qte', 'Produit / Details', c));
+      rows.push(sep);
+
+      order.items.forEach((item, index) => {
+        rows.push(...this.wrap(`${item.quantity} x ${String(item.productName).toUpperCase()}`, bc, '')
+          .map((l) => ({ big: l })));
+        itemDetails(item).forEach((detail) => rows.push(...this.wrap(`+ ${detail}`, c, '    ')));
+        if (index < order.items.length - 1) rows.push('');
+      });
+
+      if (order.notes) {
+        rows.push(sep);
+        rows.push(...this.wrap(`NOTE : ${order.notes}`, c));
+      }
+
+      rows.push(sep);
+      rows.push('Caissier : CAISSIER');
+      rows.push(`${dateStr} - ${timeStr}`);
+    }
+
+    return this.renderDoc(rows, settings);
   }
 
   /**
@@ -309,129 +392,83 @@ export class ThermalPrinterService {
   }
 
   /**
-   * Generates Daily Report (Rapport Z) Thermal Ticket HTML
+   * Daily Report (Rapport Z) - TEXT ONLY
    */
   public static generateDailyReportHtml(report: DailyReport, settings: PrinterSettings): string {
-    const is58 = settings.paperSize === '58mm';
-    const widthClass = is58 ? 'max-w-[58mm] w-[58mm] text-[11px]' : 'max-w-[80mm] w-[80mm] text-[13px]';
+    const c = this.getCols(settings);
+    const bc = Math.floor(c / 2);
+    const sep = '-'.repeat(c);
+    const m = (value: unknown): string => `${this.money(value)} DH`;
+    const centered = (value: string): string[] => this.wrap(value, c).map((l) => this.center(l, c));
+    const big = (value: string): { big: string }[] =>
+      this.wrap(value, bc).map((l) => ({ big: this.center(l, bc) }));
 
-    return `
-      <div class="thermal-receipt ${widthClass}" style="font-family: 'JetBrains Mono', monospace; line-height: 1.25; color: #000; background: #fff; padding: 4mm; box-sizing: border-box; margin: 0 auto;">
-        <div style="text-align: center; border-bottom: 2px solid #000; padding-bottom: 6px; margin-bottom: 6px;">
-          <h2 style="font-size: 16px; margin: 0; font-weight: 900; text-transform: uppercase;">RAPPORT JOURNALIER (Z)</h2>
-          <div style="font-size: 11px; font-weight: bold;">${settings.restaurantName}</div>
-          <div style="font-size: 10px;">Date d'activité : ${report.businessDate}</div>
-        </div>
+    const rows: TextRow[] = [
+      ...big('RAPPORT JOURNALIER (Z)'),
+      ...centered(settings.restaurantName || 'Restaurant'),
+      ...centered(`Date d'activite : ${report.businessDate}`),
+      sep,
 
-        <!-- LIVRAISON -->
-        <div style="margin: 6px 0; border-bottom: 1px dashed #000; padding-bottom: 4px;">
-          <div style="font-weight: bold; font-size: 12px;">LIVRAISON :</div>
-          <div style="display: flex; justify-content: space-between;">
-            <span>Nombre commandes :</span>
-            <span>${report.livraison.count}</span>
-          </div>
-          <div style="display: flex; justify-content: space-between;">
-            <span>Total produits :</span>
-            <span>${report.livraison.subtotal} DH</span>
-          </div>
-          <div style="display: flex; justify-content: space-between;">
-            <span>Frais livraison :</span>
-            <span>${report.livraison.deliveryFees} DH</span>
-          </div>
-          <div style="display: flex; justify-content: space-between; font-weight: bold;">
-            <span>Sous-total livraison :</span>
-            <span>${report.livraison.total} DH</span>
-          </div>
-        </div>
+      'LIVRAISON',
+      this.lr('Commandes', String(report.livraison.count), c),
+      this.lr('Produits', m(report.livraison.subtotal), c),
+      this.lr('Frais livraison', m(report.livraison.deliveryFees), c),
+      this.lr('Sous-total', m(report.livraison.total), c),
+      sep,
 
-        <!-- À EMPORTER -->
-        <div style="margin: 6px 0; border-bottom: 1px dashed #000; padding-bottom: 4px;">
-          <div style="font-weight: bold; font-size: 12px;">À EMPORTER :</div>
-          <div style="display: flex; justify-content: space-between;">
-            <span>Nombre commandes :</span>
-            <span>${report.aEmporter.count}</span>
-          </div>
-          <div style="display: flex; justify-content: space-between; font-weight: bold;">
-            <span>Total à emporter :</span>
-            <span>${report.aEmporter.total} DH</span>
-          </div>
-        </div>
+      'A EMPORTER',
+      this.lr('Commandes', String(report.aEmporter.count), c),
+      this.lr('Total', m(report.aEmporter.total), c),
+      sep,
 
-        <!-- SUR PLACE -->
-        <div style="margin: 6px 0; border-bottom: 1px dashed #000; padding-bottom: 4px;">
-          <div style="font-weight: bold; font-size: 12px;">SUR PLACE :</div>
-          <div style="display: flex; justify-content: space-between;">
-            <span>Nombre commandes :</span>
-            <span>${report.surPlace.count}</span>
-          </div>
-          <div style="display: flex; justify-content: space-between; font-weight: bold;">
-            <span>Total sur place :</span>
-            <span>${report.surPlace.total} DH</span>
-          </div>
-        </div>
+      'SUR PLACE',
+      this.lr('Commandes', String(report.surPlace.count), c),
+      this.lr('Total', m(report.surPlace.total), c),
+      sep,
 
-        <!-- TOTAL GENERAL -->
-        <div style="margin: 8px 0; border-top: 2px solid #000; border-bottom: 2px solid #000; padding: 6px 0;">
-          <div style="display: flex; justify-content: space-between; font-size: 16px; font-weight: 900;">
-            <span>TOTAL GÉNÉRAL :</span>
-            <span>${report.totalGeneral} DH</span>
-          </div>
-          <div style="font-size: 10px; color: #444; margin-top: 2px;">
-            Nombre total de tickets : ${report.ordersCount}
-          </div>
-        </div>
+      ...this.bigPair('TOTAL GENERAL', m(report.totalGeneral), bc),
+      this.lr('Nombre de tickets', String(report.ordersCount), c),
+      sep,
 
-        <!-- PAIEMENTS -->
-        <div style="margin: 6px 0; font-size: 11px;">
-          <div style="font-weight: bold; margin-bottom: 3px;">RÉPARTITION PAIEMENTS :</div>
-          <div style="display: flex; justify-content: space-between;">
-            <span>Espèces :</span>
-            <span>${report.paymentBreakdown.especes} DH</span>
-          </div>
-          <div style="display: flex; justify-content: space-between;">
-            <span>Carte Bancaire :</span>
-            <span>${report.paymentBreakdown.carte} DH</span>
-          </div>
-          <div style="display: flex; justify-content: space-between;">
-            <span>Virement :</span>
-            <span>${report.paymentBreakdown.virement} DH</span>
-          </div>
-        </div>
+      'REPARTITION PAIEMENTS',
+      this.lr('Especes', m(report.paymentBreakdown.especes), c),
+      this.lr('Carte bancaire', m(report.paymentBreakdown.carte), c),
+      this.lr('Virement', m(report.paymentBreakdown.virement), c),
+      sep,
 
-        <div style="border-top: 1px dashed #000; padding-top: 6px; text-align: center; font-size: 9px; margin-top: 8px;">
-          *** CLÔTURE DE CAISSE CERTIFIÉE POS ***
-        </div>
-      </div>
-    `;
+      ...centered('*** CLOTURE DE CAISSE ***'),
+    ];
+
+    return this.renderDoc(rows, settings);
   }
 
   /**
-   * Generates TEST PRINT slip
+   * TEST PRINT slip - TEXT ONLY
    */
   public static generateTestPrintHtml(settings: PrinterSettings): string {
     const { dateStr, timeStr } = this.formatDateTime(new Date().toISOString());
-    const is58 = settings.paperSize === '58mm';
-    const widthClass = is58 ? 'max-w-[58mm] w-[58mm] text-[11px]' : 'max-w-[80mm] w-[80mm] text-[13px]';
+    const c = this.getCols(settings);
+    const bc = Math.floor(c / 2);
+    const sep = '-'.repeat(c);
+    const centered = (value: string): string[] => this.wrap(value, c).map((l) => this.center(l, c));
+    const big = (value: string): { big: string }[] =>
+      this.wrap(value, bc).map((l) => ({ big: this.center(l, bc) }));
 
-    return `
-      <div class="thermal-receipt ${widthClass}" style="font-family: 'JetBrains Mono', monospace; line-height: 1.3; color: #000; background: #fff; padding: 4mm; box-sizing: border-box; text-align: center; margin: 0 auto;">
-        <h2 style="font-size: 16px; font-weight: 900; margin: 0 0 4px 0;">*** TEST PRINT ***</h2>
-        <div style="font-size: 12px; font-weight: bold;">${settings.restaurantName}</div>
-        <div style="font-size: 10px;">Système Caisse POS</div>
-        <div style="border-top: 1px dashed #000; margin: 6px 0;"></div>
-        <div style="font-size: 14px; font-weight: 800; color: #000; padding: 4px; background: #eee;">
-          PRINTER OK ✅
-        </div>
-        <div style="margin: 4px 0; font-size: 10px;">
-          <div>Imprimante: ${settings.printerName}</div>
-          <div>Format: ${settings.paperSize}</div>
-          <div>Date: ${dateStr}</div>
-          <div>Heure: ${timeStr}</div>
-        </div>
-        <div style="border-top: 1px dashed #000; margin: 6px 0;"></div>
-        <div style="font-size: 9px;">Test de découpe et de communication thermique réussi.</div>
-      </div>
-    `;
+    const rows: TextRow[] = [
+      ...big('*** TEST PRINT ***'),
+      ...centered(settings.restaurantName || 'Restaurant'),
+      ...centered('Systeme Caisse POS'),
+      sep,
+      ...big('PRINTER OK'),
+      ...this.wrap(`Imprimante : ${settings.printerName}`, c),
+      `Format : ${settings.paperSize}`,
+      `Date : ${dateStr}`,
+      `Heure : ${timeStr}`,
+      sep,
+      ...centered('Test de decoupe et de communication thermique reussi.'),
+    ];
+
+    return this.renderDoc(rows, settings);
   }
 
   /**
