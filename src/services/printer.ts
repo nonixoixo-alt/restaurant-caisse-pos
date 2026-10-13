@@ -22,6 +22,9 @@ declare global {
 // Direct ESC/POS printing (big/bold text + cut between slips). Set to false to use HTML printing only.
 const USE_ESC_POS = true;
 
+// Extra blank lines fed before the cut. 0 = none (the printer already feeds the paper to the cutter by itself).
+const FEED_LINES_BEFORE_CUT = 0;
+
 type TextRow = string | { big: string };
 
 export class ThermalPrinterService {
@@ -352,7 +355,7 @@ export class ThermalPrinterService {
   }
 
   /** Test slip as text rows. */
-  public static buildTestRows(settings: PrinterSettings): TextRow[] {
+  public static buildTestRows(settings: PrinterSettings, mode?: string, rawError?: string): TextRow[] {
     const { dateStr, timeStr } = this.formatDateTime(new Date().toISOString());
     const c = this.getCols(settings);
     const bc = Math.floor(c / 2);
@@ -371,6 +374,8 @@ export class ThermalPrinterService {
       `Format : ${settings.paperSize}`,
       `Date : ${dateStr}`,
       `Heure : ${timeStr}`,
+      ...(mode ? [`Mode : ${mode}`] : []),
+      ...(rawError ? this.wrap(`ESC/POS : ${rawError.slice(0, 150)}`, c) : []),
       sep,
       ...centered('Test de decoupe et de communication thermique reussi.'),
     ];
@@ -487,7 +492,7 @@ export class ThermalPrinterService {
    * Converts the slips to raw ESC/POS bytes (base64, prefixed with "ESCPOS:").
    * - normal rows: plain text
    * - big rows: double size + bold
-   * - after EACH slip: feed 4 lines + partial cut  => customer receipt and kitchen
+   * - after EACH slip: partial cut (the printer feeds to the cutter itself)  => customer receipt and kitchen
    *   ticket come out as two separate pieces, and the paper never runs long.
    */
   private static escPosPayload(slips: TextRow[][]): string {
@@ -510,7 +515,8 @@ export class ThermalPrinterService {
           bytes.push(0x0a, 0x1d, 0x21, 0x00, 0x1b, 0x45, 0x00); // back to normal
         }
       }
-      bytes.push(0x1b, 0x64, 0x04, 0x1d, 0x56, 0x42, 0x00); // feed 4 lines, then cut
+      if (FEED_LINES_BEFORE_CUT > 0) bytes.push(0x1b, 0x64, FEED_LINES_BEFORE_CUT); // optional extra feed
+      bytes.push(0x1d, 0x56, 0x42, 0x00); // feed to cutter position, then partial cut
     }
 
     let binary = '';
@@ -523,22 +529,29 @@ export class ThermalPrinterService {
    * 1) ESC/POS direct (big text, bold, cut between slips)
    * 2) fallback: one HTML print job per slip
    */
-  private static async printSlips(slips: TextRow[][], settings: PrinterSettings): Promise<PrintResult | null> {
+  private static async printSlips(
+    build: (mode: 'ESC/POS' | 'HTML', rawError?: string) => TextRow[][],
+    settings: PrinterSettings
+  ): Promise<PrintResult | null> {
     const api = typeof window !== 'undefined' ? window.electronAPI : undefined;
     if (!api?.printTicket) return null;
 
+    let rawError: string | undefined;
     if (USE_ESC_POS) {
       try {
-        const raw = await api.printTicket(this.escPosPayload(slips), {
+        const raw = await api.printTicket(this.escPosPayload(build('ESC/POS')), {
           silent: true,
           deviceName: settings.printerName,
         });
         if (raw.success) return { success: true };
-        console.warn('ESC/POS printing failed, falling back to HTML:', raw.error);
+        rawError = raw.error || 'echec inconnu';
       } catch (err) {
-        console.warn('ESC/POS printing failed, falling back to HTML:', err);
+        rawError = (err as Error).message || 'echec inconnu';
       }
+      console.warn('ESC/POS printing failed, falling back to HTML:', rawError);
     }
+
+    const slips = build('HTML', rawError);
 
     const paperWidthMm = settings.paperSize === '58mm' ? 58 : 80;
     try {
@@ -574,7 +587,7 @@ export class ThermalPrinterService {
     }
 
     const slips = this.buildOrderSlips(order, settings);
-    const result = await this.printSlips(slips, settings);
+    const result = await this.printSlips(() => slips, settings);
 
     if (result) {
       if (result.success) {
@@ -608,7 +621,7 @@ export class ThermalPrinterService {
     }
 
     const slips = [this.buildDailyReportRows(report, settings)];
-    const result = await this.printSlips(slips, settings);
+    const result = await this.printSlips(() => slips, settings);
     if (result) return result;
 
     try {
@@ -635,12 +648,11 @@ export class ThermalPrinterService {
       };
     }
 
-    const slips = [this.buildTestRows(settings)];
-    const result = await this.printSlips(slips, settings);
+    const result = await this.printSlips((mode, rawError) => [this.buildTestRows(settings, mode, rawError)], settings);
     if (result) return result;
 
     try {
-      this.injectHtmlIntoPrintArea(this.renderDoc(slips[0], settings), false);
+      this.injectHtmlIntoPrintArea(this.renderDoc(this.buildTestRows(settings, 'HTML'), settings), false);
       if (typeof window !== 'undefined') {
         window.print();
       }
