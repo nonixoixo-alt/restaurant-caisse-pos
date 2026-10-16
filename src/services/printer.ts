@@ -22,10 +22,22 @@ declare global {
 // Direct ESC/POS printing (big/bold text + cut between slips). Set to false to use HTML printing only.
 const USE_ESC_POS = true;
 
+// Size of the highlighted lines (titles, total, cashier) - ESC/POS "GS ! n" value:
+//   0x10 = double WIDTH only (bold, wide, same height as normal text  -> shortest paper)  [current]
+//   0x11 = double width + double height (tallest, longest paper)
+//   0x01 = double height only
+//   0x00 = normal size (bold only)
+const BIG_TEXT_SIZE = 0x10;
+
+// The ONLY enlarged line of the order tickets: "CAISSIER" at the bottom of the KITCHEN ticket
+// (printed bold). Everything else prints in normal size.
+// Same "GS ! n" values: 0x00 normal | 0x01 double height | 0x10 double width | 0x11 both
+const CAISSIER_SIZE = 0x10;
+
 // Extra blank lines fed before the cut. 0 = none (the printer already feeds the paper to the cutter by itself).
 const FEED_LINES_BEFORE_CUT = 0;
 
-type TextRow = string | { big: string };
+type TextRow = string | { big: string; size?: number };
 
 export class ThermalPrinterService {
   /**
@@ -54,6 +66,15 @@ export class ThermalPrinterService {
   /** Characters per line. Lower these numbers if lines wrap on your printer. */
   private static getCols(settings: PrinterSettings): number {
     return settings.paperSize === '58mm' ? 32 : 42;
+  }
+
+  /** Characters available on a highlighted line (halved when the width is doubled). */
+  private static sizeCols(size: number, cols: number): number {
+    return size & 0x10 ? Math.floor(cols / 2) : cols;
+  }
+
+  private static bigCols(cols: number): number {
+    return this.sizeCols(BIG_TEXT_SIZE, cols);
   }
 
   /** Removes accents and special symbols so nothing prints as garbage. */
@@ -125,12 +146,17 @@ export class ThermalPrinterService {
   }
 
   /** Double-size line with left/right text; falls back to two lines if too long. */
-  private static bigPair(left: string, right: string, bigWidth: number): { big: string }[] {
+  private static bigPair(
+    left: string,
+    right: string,
+    bigWidth: number,
+    size: number = BIG_TEXT_SIZE
+  ): { big: string; size: number }[] {
     const l = this.ascii(left);
     const r = this.ascii(right);
     return l.length + 1 + r.length <= bigWidth
-      ? [{ big: this.lr(l, r, bigWidth) }]
-      : [{ big: this.center(l, bigWidth) }, { big: this.center(r, bigWidth) }];
+      ? [{ big: this.lr(l, r, bigWidth), size }]
+      : [{ big: this.center(l, bigWidth), size }, { big: this.center(r, bigWidth), size }];
   }
 
   /** Turns the list of text rows into a printable HTML page (monospace only). */
@@ -143,7 +169,7 @@ export class ThermalPrinterService {
       .map((row) =>
         typeof row === 'string'
           ? `<div class="l">${this.esc(row) || ' '}</div>`
-          : `<div class="l big">${this.esc(row.big) || ' '}</div>`
+          : `<div class="l big" style="font-size:${fontSize * ((row.size ?? BIG_TEXT_SIZE) & 0x10 ? 2 : 1)}px">${this.esc(row.big) || ' '}</div>`
       )
       .join('');
 
@@ -157,7 +183,7 @@ export class ThermalPrinterService {
   body { font-family: "Courier New", Courier, monospace; font-weight: 700; font-size: ${fontSize}px; line-height: 1.2; -webkit-print-color-adjust: exact; print-color-adjust: exact; }
   .ticket { width: ${cols}ch; margin: 0 auto; padding: 2mm 0 6mm; }
   .l { white-space: pre; }
-  .big { font-size: ${fontSize * 2}px; line-height: 1.1; }
+  .big { font-size: ${fontSize * (BIG_TEXT_SIZE & 0x10 ? 2 : 1)}px; line-height: 1.1; }
 </style>
 </head>
 <body>
@@ -180,12 +206,13 @@ export class ThermalPrinterService {
   public static buildOrderSlips(order: Order, settings: PrinterSettings): TextRow[][] {
     const { dateStr, timeStr } = this.formatDateTime(order.createdAt);
     const c = this.getCols(settings);
-    const bc = Math.floor(c / 2); // characters available on a double-size line
     const sep = '-'.repeat(c);
 
     const centered = (value: string): string[] => this.wrap(value, c).map((l) => this.center(l, c));
-    const big = (value: string): { big: string }[] =>
-      this.wrap(value, bc).map((l) => ({ big: this.center(l, bc) }));
+    const sized = (value: string, size: number): { big: string; size: number }[] => {
+      const w = this.sizeCols(size, c);
+      return this.wrap(value, w).map((l) => ({ big: this.center(l, w), size }));
+    };
 
     // "Table 1" -> "1"  (so the title shows "TABLE 1" and never "TABLE Table 1")
     const tableNo = String(order.tableNumber ?? '').replace(/^table\s*/i, '').trim();
@@ -223,8 +250,8 @@ export class ThermalPrinterService {
     // ============================ CUSTOMER RECEIPT ============================
     // No date, no "Type" line, no column titles, total shown only once.
     const receipt: TextRow[] = [];
-    receipt.push(...big(typeLabel));
-    receipt.push(...big((settings.restaurantName || 'Restaurant').toUpperCase()));
+    receipt.push(...centered(typeLabel));
+    receipt.push(...centered((settings.restaurantName || 'Restaurant').toUpperCase()));
     if (settings.restaurantAddress) receipt.push(...centered(settings.restaurantAddress));
     if (settings.restaurantPhone) receipt.push(...centered(`Tel. : ${settings.restaurantPhone}`));
 
@@ -249,7 +276,7 @@ export class ThermalPrinterService {
     if (order.deliveryFee > 0) {
       receipt.push(this.lr('Frais livraison', `${this.money(order.deliveryFee)} DH`, c));
     }
-    receipt.push(...this.bigPair('TOTAL TTC', `${this.money(order.total)} DH`, bc));
+    receipt.push(this.lr('TOTAL TTC', `${this.money(order.total)} DH`, c));
     receipt.push(sep);
 
     receipt.push(this.lr('Paiement', paymentLabel, c));
@@ -268,7 +295,7 @@ export class ThermalPrinterService {
     if ((settings.copies ?? 1) >= 2) {
       const kitchen: TextRow[] = [];
       kitchen.push(this.titled('TICKET CUISINE', c));
-      kitchen.push(...big(typeLabel));
+      kitchen.push(...centered(typeLabel));
       kitchen.push(this.center(`Commande : ${order.orderNumber}`, c));
       if (delivery.length) {
         kitchen.push(sep);
@@ -277,9 +304,7 @@ export class ThermalPrinterService {
       kitchen.push(sep);
 
       order.items.forEach((item, index) => {
-        kitchen.push(
-          ...this.wrap(`${item.quantity} x ${String(item.productName).toUpperCase()}`, bc).map((l) => ({ big: l }))
-        );
+        kitchen.push(...this.wrap(`${item.quantity} x ${String(item.productName).toUpperCase()}`, c));
         itemDetails(item).forEach((detail) => kitchen.push(...this.wrap(`+ ${detail}`, c, '    ')));
         if (index < order.items.length - 1) kitchen.push('');
       });
@@ -291,7 +316,7 @@ export class ThermalPrinterService {
 
       kitchen.push(sep);
       kitchen.push(`Date : ${dateStr} - ${timeStr}`);
-      kitchen.push(...big('CAISSIER'));
+      kitchen.push(...sized('CAISSIER', CAISSIER_SIZE));
       slips.push(kitchen);
     }
 
@@ -306,7 +331,7 @@ export class ThermalPrinterService {
   /** Daily report (Rapport Z) as text rows. */
   public static buildDailyReportRows(report: DailyReport, settings: PrinterSettings): TextRow[] {
     const c = this.getCols(settings);
-    const bc = Math.floor(c / 2);
+    const bc = this.bigCols(c);
     const sep = '-'.repeat(c);
     const m = (value: unknown): string => `${this.money(value)} DH`;
     const centered = (value: string): string[] => this.wrap(value, c).map((l) => this.center(l, c));
@@ -358,7 +383,7 @@ export class ThermalPrinterService {
   public static buildTestRows(settings: PrinterSettings, mode?: string, rawError?: string): TextRow[] {
     const { dateStr, timeStr } = this.formatDateTime(new Date().toISOString());
     const c = this.getCols(settings);
-    const bc = Math.floor(c / 2);
+    const bc = this.bigCols(c);
     const sep = '-'.repeat(c);
     const centered = (value: string): string[] => this.wrap(value, c).map((l) => this.center(l, c));
     const big = (value: string): { big: string }[] =>
@@ -491,7 +516,7 @@ export class ThermalPrinterService {
   /**
    * Converts the slips to raw ESC/POS bytes (base64, prefixed with "ESCPOS:").
    * - normal rows: plain text
-   * - big rows: double size + bold
+   * - big rows: highlighted size (BIG_TEXT_SIZE) + bold
    * - after EACH slip: partial cut (the printer feeds to the cutter itself)  => customer receipt and kitchen
    *   ticket come out as two separate pieces, and the paper never runs long.
    */
@@ -510,7 +535,7 @@ export class ThermalPrinterService {
           push(row);
           bytes.push(0x0a);
         } else {
-          bytes.push(0x1b, 0x45, 0x01, 0x1d, 0x21, 0x11); // bold on + double width/height
+          bytes.push(0x1b, 0x45, 0x01, 0x1d, 0x21, row.size ?? BIG_TEXT_SIZE); // bold on + line size
           push(row.big);
           bytes.push(0x0a, 0x1d, 0x21, 0x00, 0x1b, 0x45, 0x00); // back to normal
         }
