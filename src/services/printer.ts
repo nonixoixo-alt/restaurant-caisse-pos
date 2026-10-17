@@ -29,10 +29,9 @@ const USE_ESC_POS = true;
 //   0x00 = normal size (bold only)
 const BIG_TEXT_SIZE = 0x10;
 
-// The ONLY enlarged line of the order tickets: "CAISSIER" at the bottom of the KITCHEN ticket
-// (printed bold). Everything else prints in normal size.
-// Same "GS ! n" values: 0x00 normal | 0x01 double height | 0x10 double width | 0x11 both
-const CAISSIER_SIZE = 0x10;
+// Text size of the KITCHEN ticket lines (products, cashier, date).
+// "GS ! n" values: 0x01 = double height (tall letters, like the reference ticket) | 0x00 normal | 0x10 wide | 0x11 both
+const KITCHEN_TEXT_SIZE = 0x01;
 
 // Extra blank lines fed before the cut. 0 = none (the printer already feeds the paper to the cutter by itself).
 const FEED_LINES_BEFORE_CUT = 0;
@@ -137,14 +136,6 @@ export class ThermalPrinterService {
     return l + ' '.repeat(Math.max(width - l.length - r.length, 1)) + r;
   }
 
-  /** Dashed line with a title in the middle:  ------ TITLE ------ */
-  private static titled(text: string, width: number): string {
-    const t = ` ${this.ascii(text)} `;
-    const total = Math.max(width - t.length, 2);
-    const left = Math.floor(total / 2);
-    return '-'.repeat(left) + t + '-'.repeat(total - left);
-  }
-
   /** Double-size line with left/right text; falls back to two lines if too long. */
   private static bigPair(
     left: string,
@@ -209,11 +200,6 @@ export class ThermalPrinterService {
     const sep = '-'.repeat(c);
 
     const centered = (value: string): string[] => this.wrap(value, c).map((l) => this.center(l, c));
-    const sized = (value: string, size: number): { big: string; size: number }[] => {
-      const w = this.sizeCols(size, c);
-      return this.wrap(value, w).map((l) => ({ big: this.center(l, w), size }));
-    };
-
     // "Table 1" -> "1"  (so the title shows "TABLE 1" and never "TABLE Table 1")
     const tableNo = String(order.tableNumber ?? '').replace(/^table\s*/i, '').trim();
 
@@ -223,27 +209,26 @@ export class ThermalPrinterService {
         ? `SUR PLACE${tableNo ? ` - TABLE ${tableNo}` : ''}`
         : 'A EMPORTER';
 
-    const paymentLabel = order.paymentMethod === 'especes'
-      ? 'Especes'
-      : order.paymentMethod === 'carte'
-        ? 'Carte bancaire'
-        : 'Virement';
+    // Comparison key: no accents, no case, no spaces/punctuation
+    const key = (value: unknown): string => this.ascii(value).toLowerCase().replace(/[\s\-+.,:;'"()]/g, '');
 
+    // Each detail is printed once: duplicates (e.g. "Frites" stored twice) and details
+    // already written inside the product name are removed.
     const itemDetails = (item: Order['items'][number]): string[] => {
-      const details: string[] = [];
-      if (item.selectedSize) details.push(`Taille ${item.selectedSize}`);
-      if (item.selectedOptions?.length) details.push(...item.selectedOptions);
-      if (item.extras?.length) details.push(...item.extras);
-      return details;
-    };
+      const all: string[] = [];
+      if (item.selectedSize) all.push(`Taille ${item.selectedSize}`);
+      if (item.selectedOptions?.length) all.push(...item.selectedOptions);
+      if (item.extras?.length) all.push(...item.extras);
 
-    const delivery: string[] =
-      order.orderType === 'livraison'
-        ? [
-            ...this.wrap(`Lieu : ${order.deliveryLocation || order.deliveryAddress || 'Non specifie'}`, c),
-            ...this.wrap(`Tel. : ${order.customerPhone || 'Non specifie'}`, c),
-          ]
-        : [];
+      const nameKey = key(item.productName);
+      const seen = new Set<string>();
+      return all.filter((detail) => {
+        const k = key(detail);
+        if (!k || seen.has(k) || nameKey.includes(k)) return false;
+        seen.add(k);
+        return true;
+      });
+    };
 
     const footer = settings.ticketFooterMessage || 'Merci pour votre commande !';
 
@@ -257,10 +242,6 @@ export class ThermalPrinterService {
 
     receipt.push(sep);
     receipt.push(this.lr('Commande :', String(order.orderNumber), c));
-    if (delivery.length) {
-      receipt.push(sep);
-      receipt.push(...delivery);
-    }
     receipt.push(sep);
 
     order.items.forEach((item, index) => {
@@ -277,9 +258,6 @@ export class ThermalPrinterService {
       receipt.push(this.lr('Frais livraison', `${this.money(order.deliveryFee)} DH`, c));
     }
     receipt.push(this.lr('TOTAL TTC', `${this.money(order.total)} DH`, c));
-    receipt.push(sep);
-
-    receipt.push(this.lr('Paiement', paymentLabel, c));
     if (order.amountReceived != null) {
       receipt.push(this.lr('Recu', `${this.money(order.amountReceived)} DH`, c));
       receipt.push(this.lr('Rendu', `${this.money(order.changeReturned)} DH`, c));
@@ -291,32 +269,26 @@ export class ThermalPrinterService {
     const slips: TextRow[][] = [receipt];
 
     // ============================= KITCHEN TICKET =============================
-    // Products only (no column titles). Date and cashier appear here only.
+    // Same design as the reference ticket: title, products, cashier + date. Nothing else.
     if ((settings.copies ?? 1) >= 2) {
+      const tall = (value: string, indent = ''): { big: string; size: number }[] =>
+        this.wrap(value, c, indent).map((l) => ({ big: l, size: KITCHEN_TEXT_SIZE }));
+
       const kitchen: TextRow[] = [];
-      kitchen.push(this.titled('TICKET CUISINE', c));
-      kitchen.push(...centered(typeLabel));
-      kitchen.push(this.center(`Commande : ${order.orderNumber}`, c));
-      if (delivery.length) {
-        kitchen.push(sep);
-        kitchen.push(...delivery);
-      }
+      kitchen.push(sep);
+      kitchen.push(this.center('Ticket Cuisine', c));
       kitchen.push(sep);
 
-      order.items.forEach((item, index) => {
-        kitchen.push(...this.wrap(`${item.quantity} x ${String(item.productName).toUpperCase()}`, c));
-        itemDetails(item).forEach((detail) => kitchen.push(...this.wrap(`+ ${detail}`, c, '    ')));
-        if (index < order.items.length - 1) kitchen.push('');
+      order.items.forEach((item) => {
+        kitchen.push(...tall(`${item.quantity} ${String(item.productName).toUpperCase()}`));
+        itemDetails(item).forEach((detail) => kitchen.push(...tall(`+ ${String(detail).toUpperCase()}`, '  ')));
       });
 
-      if (order.notes) {
-        kitchen.push(sep);
-        kitchen.push(...this.wrap(`NOTE : ${order.notes}`, c));
-      }
-
       kitchen.push(sep);
-      kitchen.push(`Date : ${dateStr} - ${timeStr}`);
-      kitchen.push(...sized('CAISSIER', CAISSIER_SIZE));
+      kitchen.push('');
+      kitchen.push(...tall('1-CAISSIER'));
+      kitchen.push(...tall(`${dateStr} - ${timeStr}`));
+      kitchen.push(sep);
       slips.push(kitchen);
     }
 
@@ -363,12 +335,6 @@ export class ThermalPrinterService {
 
       ...this.bigPair('TOTAL GENERAL', m(report.totalGeneral), bc),
       this.lr('Nombre de tickets', String(report.ordersCount), c),
-      sep,
-
-      'REPARTITION PAIEMENTS',
-      this.lr('Especes', m(report.paymentBreakdown.especes), c),
-      this.lr('Carte bancaire', m(report.paymentBreakdown.carte), c),
-      this.lr('Virement', m(report.paymentBreakdown.virement), c),
       sep,
 
       ...centered('*** CLOTURE DE CAISSE ***'),
