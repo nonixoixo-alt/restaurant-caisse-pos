@@ -9,7 +9,6 @@ import {
   Order,
   PrinterSettings,
   CartItemOption,
-  DELIVERY_LOCATIONS,
 } from '../types/pos';
 import { ProductOptionsModal } from './ProductOptionsModal';
 import { PrintFailureModal } from './PrintFailureModal';
@@ -27,12 +26,11 @@ import {
   Bike,
   ShoppingBag,
   UtensilsCrossed,
-  Banknote,
-  CreditCard,
-  Building2,
-  Phone,
   Hash,
 } from 'lucide-react';
+
+// Delivery fee choices shown as buttons (change the numbers here to change the choices)
+const DELIVERY_FEE_OPTIONS = [8, 10, 15];
 
 interface Props {
   printerSettings: PrinterSettings;
@@ -63,17 +61,16 @@ export const CaisseView: React.FC<Props> = ({
   // Cart state
   const [cartItems, setCartItems] = useState<CartItem[]>([]);
   const [orderType, setOrderType] = useState<OrderType>(selectedTablePreset ? 'sur_place' : 'sur_place');
-  const [paymentMethod, setPaymentMethod] = useState<PaymentMethod>('especes');
+  // Payment method choice was removed: every order is recorded as cash.
+  const paymentMethod: PaymentMethod = 'especes';
 
   // Order Details
   const [tableNumber, setTableNumber] = useState<string>(selectedTablePreset || 'Table 1');
-  const [customerPhone, setCustomerPhone] = useState<string>('');
-  const [deliveryLocation, setDeliveryLocation] = useState<string>(DELIVERY_LOCATIONS[0]);
   const [deliveryFee, setDeliveryFee] = useState<number>(15);
   const [cashTendered, setCashTendered] = useState<string>('');
 
   // Keypad modal state
-  const [activeKeypad, setActiveKeypad] = useState<'phone' | 'cash' | null>(null);
+  const [activeKeypad, setActiveKeypad] = useState<'cash' | null>(null);
 
   // Modal & Print states
   const [productForOptions, setProductForOptions] = useState<Product | null>(null);
@@ -127,13 +124,8 @@ export const CaisseView: React.FC<Props> = ({
     options: CartItemOption,
     unitPrice: number
   ) => {
-    const sizeSuffix = options.size ? ` (${options.size})` : '';
-    const extrasSuffix =
-      options.extras && options.extras.length > 0
-        ? ` + ${options.extras.map((e) => e.name).join(', ')}`
-        : '';
-    const displayName = `${product.name}${sizeSuffix}${extrasSuffix}`;
-
+    // NOTE: the product name stays the plain product name. Size and extras are kept
+    // in `options` and shown/printed separately (this removed the duplicated "Frites").
     const extrasKey = (options.extras || []).map((e) => e.id).sort().join('_');
     const itemKey = `${product.id}_${options.size || 'std'}_${extrasKey}`;
 
@@ -155,7 +147,7 @@ export const CaisseView: React.FC<Props> = ({
           {
             cartItemId: itemKey,
             productId: product.id,
-            productName: displayName,
+            productName: product.name,
             basePrice: product.basePrice,
             unitPrice: unitPrice,
             quantity: 1,
@@ -192,7 +184,6 @@ export const CaisseView: React.FC<Props> = ({
 
   const clearCart = () => {
     setCartItems([]);
-    setCustomerPhone('');
     setCashTendered('');
   };
 
@@ -218,9 +209,6 @@ export const CaisseView: React.FC<Props> = ({
         total: finalTotal,
         amountReceived: numericTendered > 0 ? numericTendered : undefined,
         changeReturned: changeDue > 0 ? changeDue : undefined,
-        customerPhone: orderType === 'livraison' ? customerPhone : undefined,
-        deliveryLocation: orderType === 'livraison' ? deliveryLocation : undefined,
-        deliveryAddress: orderType === 'livraison' ? deliveryLocation : undefined,
         tableNumber: orderType === 'sur_place' ? tableNumber : undefined,
         printed: false,
         items: cartItems.map((ci, idx) => ({
@@ -321,7 +309,7 @@ export const CaisseView: React.FC<Props> = ({
 
         {/* CATEGORY TILES: main screen, one big square per category */}
         {!selectedCategoryId && !searchQuery.trim() ? (
-          <div className="flex-1 overflow-y-auto p-3.5 grid grid-cols-2 md:grid-cols-3 xl:grid-cols-4 gap-3 content-start">
+          <div className="flex-1 overflow-y-auto p-3.5 grid grid-cols-3 lg:grid-cols-5 gap-2.5 content-start">
             {CATEGORIES.map((cat) => {
               const count = productsList.filter((p) => p.categoryId === cat.id).length;
               const emojiMap: Record<string, string> = {
@@ -347,10 +335,10 @@ export const CaisseView: React.FC<Props> = ({
                     setSelectedCategoryId(cat.id);
                     setSearchQuery('');
                   }}
-                  className="flex flex-col items-center justify-center gap-2 min-h-[9rem] bg-zinc-900 hover:bg-zinc-800 active:scale-95 border border-zinc-800 hover:border-emerald-500/60 rounded-2xl p-4 transition-all duration-150 shadow-md cursor-pointer"
+                  className="flex flex-col items-center justify-center gap-1.5 min-h-[7.5rem] bg-zinc-900 hover:bg-zinc-800 active:scale-95 border border-zinc-800 hover:border-emerald-500/60 rounded-2xl p-3 transition-all duration-150 shadow-md cursor-pointer"
                 >
-                  <span className="text-5xl leading-none">{emojiMap[cat.id] || '🍴'}</span>
-                  <span className="font-display font-black text-base md:text-lg text-white uppercase tracking-wide text-center">
+                  <span className="text-4xl leading-none">{emojiMap[cat.id] || '🍴'}</span>
+                  <span className="font-display font-black text-sm md:text-base text-white uppercase tracking-wide text-center">
                     {cat.name}
                   </span>
                   <span className="text-[11px] text-zinc-400 font-mono">
@@ -541,52 +529,25 @@ export const CaisseView: React.FC<Props> = ({
             </div>
           )}
 
-          {/* Conditional Order Type Details: Livraison (Ultra-compact 2-row layout) */}
+          {/* Conditional Order Type Details: Livraison - delivery fee choice (8 / 10 / 15 DH) */}
           {orderType === 'livraison' && (
             <div className="bg-zinc-900/90 p-2 rounded-xl border border-zinc-800/90 text-xs space-y-1.5">
-              {/* Row 1: Phone button (opens touch keypad) + Delivery Zone dropdown */}
-              <div className="grid grid-cols-2 gap-1.5">
-                <button
-                  type="button"
-                  onClick={() => setActiveKeypad('phone')}
-                  className="w-full bg-zinc-950 hover:bg-zinc-850 text-left text-white rounded-lg px-2 py-1.5 border border-zinc-700/80 flex items-center justify-between font-mono cursor-pointer transition-colors"
-                  title={t.phoneLabel}
-                >
-                  <div className="flex items-center gap-1.5 min-w-0">
-                    <Phone className="w-3 h-3 text-emerald-400 shrink-0" />
-                    <span className={`truncate text-xs ${customerPhone ? 'text-white font-bold' : 'text-zinc-500'}`}>
-                      {customerPhone || t.phonePlaceholder}
-                    </span>
-                  </div>
-                </button>
-
-                <select
-                  value={deliveryLocation}
-                  onChange={(e) => setDeliveryLocation(e.target.value)}
-                  className="w-full bg-zinc-950 text-emerald-400 font-bold rounded-lg px-2 py-1.5 border border-zinc-700/80 focus:outline-none text-xs truncate cursor-pointer"
-                  title={t.deliveryZoneLabel}
-                >
-                  {DELIVERY_LOCATIONS.map((loc) => (
-                    <option key={loc} value={loc}>
-                      📍 {loc}
-                    </option>
-                  ))}
-                </select>
-              </div>
-
-              {/* Row 2: Frais livraison inline */}
-              <div className="flex items-center justify-between text-zinc-400 bg-zinc-950/60 px-2 py-1 rounded-lg border border-zinc-800/60 text-[11px]">
-                <span>{t.deliveryFeeLabel}</span>
-                <div className="flex items-center gap-1 font-mono">
-                  <input
-                    type="number"
-                    min="0"
-                    value={deliveryFee}
-                    onChange={(e) => setDeliveryFee(Number(e.target.value))}
-                    className="w-14 bg-zinc-900 text-emerald-400 font-black text-right rounded px-1.5 py-0.5 border border-zinc-700 focus:outline-none focus:border-emerald-500"
-                  />
-                  <span className="text-zinc-500 font-bold">DH</span>
-                </div>
+              <div className="text-[11px] text-zinc-400 px-0.5">{t.deliveryFeeLabel}</div>
+              <div className="grid grid-cols-3 gap-1.5">
+                {DELIVERY_FEE_OPTIONS.map((fee) => (
+                  <button
+                    key={fee}
+                    type="button"
+                    onClick={() => setDeliveryFee(fee)}
+                    className={`py-2 rounded-lg text-sm font-black font-mono transition-all cursor-pointer ${
+                      deliveryFee === fee
+                        ? 'bg-emerald-500 text-zinc-950 shadow-md shadow-emerald-500/20'
+                        : 'bg-zinc-950 text-zinc-300 border border-zinc-700/80 hover:text-white hover:bg-zinc-850'
+                    }`}
+                  >
+                    {fee} DH
+                  </button>
+                ))}
               </div>
             </div>
           )}
@@ -665,52 +626,8 @@ export const CaisseView: React.FC<Props> = ({
 
         {/* Payment Methods & Totals Footer (Fixed / Sticky at bottom) */}
         <div className="shrink-0 bg-zinc-950 border-t border-zinc-800/90 p-2.5 space-y-2">
-          {/* Payment Method Switcher */}
-          <div>
-            <div className="grid grid-cols-3 gap-1">
-              <button
-                type="button"
-                onClick={() => setPaymentMethod('especes')}
-                className={`py-1.5 px-1 rounded-lg text-xs font-bold flex items-center justify-center gap-1 transition-all cursor-pointer ${
-                  paymentMethod === 'especes'
-                    ? 'bg-emerald-500 text-zinc-950 shadow-xs shadow-emerald-500/20'
-                    : 'bg-zinc-900 text-zinc-400 hover:text-white border border-zinc-800/80 hover:bg-zinc-850'
-                }`}
-              >
-                <Banknote className="w-3.5 h-3.5" />
-                <span className="truncate">{t.paymentEspeces}</span>
-              </button>
-
-              <button
-                type="button"
-                onClick={() => setPaymentMethod('carte')}
-                className={`py-1.5 px-1 rounded-lg text-xs font-bold flex items-center justify-center gap-1 transition-all cursor-pointer ${
-                  paymentMethod === 'carte'
-                    ? 'bg-emerald-500 text-zinc-950 shadow-xs shadow-emerald-500/20'
-                    : 'bg-zinc-900 text-zinc-400 hover:text-white border border-zinc-800/80 hover:bg-zinc-850'
-                }`}
-              >
-                <CreditCard className="w-3.5 h-3.5" />
-                <span className="truncate">{t.paymentCarte}</span>
-              </button>
-
-              <button
-                type="button"
-                onClick={() => setPaymentMethod('virement')}
-                className={`py-1.5 px-1 rounded-lg text-xs font-bold flex items-center justify-center gap-1 transition-all cursor-pointer ${
-                  paymentMethod === 'virement'
-                    ? 'bg-emerald-500 text-zinc-950 shadow-xs shadow-emerald-500/20'
-                    : 'bg-zinc-900 text-zinc-400 hover:text-white border border-zinc-800/80 hover:bg-zinc-850'
-                }`}
-              >
-                <Building2 className="w-3.5 h-3.5" />
-                <span className="truncate">{t.paymentVirement}</span>
-              </button>
-            </div>
-          </div>
-
           {/* Cash calculator (Compact & only if especes & items in cart) */}
-          {paymentMethod === 'especes' && cartItems.length > 0 && (
+          {cartItems.length > 0 && (
             <div className="p-2 bg-zinc-900/90 rounded-xl border border-zinc-800/90 text-xs space-y-1.5">
               <div className="flex items-center justify-between gap-1">
                 <span className="text-[11px] text-zinc-400 truncate">{t.amountReceivedLabel}</span>
@@ -804,18 +721,6 @@ export const CaisseView: React.FC<Props> = ({
           </div>
         </div>
       </div>
-
-      {/* Reusable Touch NumericKeypad for Phone */}
-      {activeKeypad === 'phone' && (
-        <NumericKeypad
-          title={t.keypadTitlePhone}
-          value={customerPhone}
-          onValueChange={(val) => setCustomerPhone(val)}
-          onValidate={() => setActiveKeypad(null)}
-          onClose={() => setActiveKeypad(null)}
-          isArabic={isArabic}
-        />
-      )}
 
       {/* Reusable Touch NumericKeypad for Cash Tendered */}
       {activeKeypad === 'cash' && (
