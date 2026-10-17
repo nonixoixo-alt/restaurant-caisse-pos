@@ -212,6 +212,12 @@ export class ThermalPrinterService {
     // Comparison key: no accents, no case, no spaces/punctuation
     const key = (value: unknown): string => this.ascii(value).toLowerCase().replace(/[\s\-+.,:;'"()]/g, '');
 
+    // "Supplément Frites" -> "Frites"  /  "+ Supplément Frites" inside a name -> "+ Frites"
+    const cleanDetail = (value: string): string =>
+      this.ascii(value).replace(/^supplements?\s+(de\s+|d')?/i, '');
+    const nameOf = (item: Order['items'][number]): string =>
+      this.ascii(item.productName).replace(/\+\s*supplements?\s+(de\s+|d')?/gi, '+ ').toUpperCase();
+
     // Each detail is printed once: duplicates (e.g. "Frites" stored twice) and details
     // already written inside the product name are removed.
     const itemDetails = (item: Order['items'][number]): string[] => {
@@ -220,9 +226,9 @@ export class ThermalPrinterService {
       if (item.selectedOptions?.length) all.push(...item.selectedOptions);
       if (item.extras?.length) all.push(...item.extras);
 
-      const nameKey = key(item.productName);
+      const nameKey = key(nameOf(item));
       const seen = new Set<string>();
-      return all.filter((detail) => {
+      return all.map(cleanDetail).filter((detail) => {
         const k = key(detail);
         if (!k || seen.has(k) || nameKey.includes(k)) return false;
         seen.add(k);
@@ -245,7 +251,7 @@ export class ThermalPrinterService {
     receipt.push(sep);
 
     order.items.forEach((item, index) => {
-      receipt.push(...this.wrap(String(item.productName).toUpperCase(), c));
+      receipt.push(...this.wrap(nameOf(item), c));
       itemDetails(item).forEach((detail) => receipt.push(...this.wrap(`+ ${detail}`, c, '  ')));
       receipt.push(
         this.lr(`  ${item.quantity} x ${this.money(item.unitPrice)}`, `${this.money(item.total)} DH`, c)
@@ -280,7 +286,7 @@ export class ThermalPrinterService {
       kitchen.push(sep);
 
       order.items.forEach((item) => {
-        kitchen.push(...tall(`${item.quantity} ${String(item.productName).toUpperCase()}`));
+        kitchen.push(...tall(`${item.quantity} ${nameOf(item)}`));
         itemDetails(item).forEach((detail) => kitchen.push(...tall(`+ ${String(detail).toUpperCase()}`, '  ')));
       });
 
