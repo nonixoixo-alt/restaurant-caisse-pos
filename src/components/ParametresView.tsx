@@ -2,6 +2,7 @@ import React, { useState, useEffect } from 'react';
 import { PrinterSettings, ProductCustomization } from '../types/pos';
 import { storage } from '../services/storage';
 import { ThermalPrinterService } from '../services/printer';
+import { DeliveryFees } from '../services/deliveryFees';
 import { I18nService, AppLanguage } from '../services/i18n';
 import { CATEGORIES } from '../data/categories';
 import { Product } from '../data/products';
@@ -23,6 +24,7 @@ import {
   RotateCcw,
   Database,
   Sparkles,
+  Bike,
 } from 'lucide-react';
 
 interface Props {
@@ -44,7 +46,7 @@ export const ParametresView: React.FC<Props> = ({
   const currentLang = I18nService.getLang();
   const isArabic = currentLang === 'ar';
 
-  const [activeSubTab, setActiveSubTab] = useState<'prices' | 'tables' | 'printer' | 'commerce' | 'maintenance'>('commerce');
+  const [activeSubTab, setActiveSubTab] = useState<'prices' | 'tables' | 'delivery' | 'printer' | 'commerce' | 'maintenance'>('commerce');
   const [showResetConfirmModal, setShowResetConfirmModal] = useState<boolean>(false);
 
   // ================= LANGUAGE & COMMERCE STATE =================
@@ -108,6 +110,10 @@ export const ParametresView: React.FC<Props> = ({
   const [newTableInput, setNewTableInput] = useState<string>('');
   const [editingTableOldName, setEditingTableOldName] = useState<string | null>(null);
   const [editingTableNewName, setEditingTableNewName] = useState<string>('');
+
+  // ================= DELIVERY FEES MANAGEMENT =================
+  const [deliveryFees, setDeliveryFees] = useState<number[]>(DeliveryFees.get());
+  const [newFeeInput, setNewFeeInput] = useState<string>('');
 
   const loadData = () => {
     setProducts(storage.getMergedProducts());
@@ -251,6 +257,29 @@ export const ParametresView: React.FC<Props> = ({
     }
   };
 
+  // Delivery fee actions
+  const handleAddDeliveryFee = (e: React.FormEvent) => {
+    e.preventDefault();
+    const value = Number(newFeeInput);
+    if (!newFeeInput.trim() || !Number.isFinite(value) || value < 0) return;
+    if (DeliveryFees.add(value)) {
+      setNewFeeInput('');
+      setDeliveryFees(DeliveryFees.get());
+      triggerSavedNotice(isArabic ? 'تمت إضافة سعر التوصيل !' : 'Tarif de livraison ajouté !');
+    } else {
+      alert(isArabic ? 'هذا السعر موجود بالفعل' : 'Ce tarif existe déjà.');
+    }
+  };
+
+  const handleRemoveDeliveryFee = (fee: number) => {
+    if (DeliveryFees.remove(fee)) {
+      setDeliveryFees(DeliveryFees.get());
+      triggerSavedNotice(isArabic ? 'تم حذف سعر التوصيل.' : 'Tarif de livraison supprimé.');
+    } else {
+      alert(isArabic ? 'يجب أن يبقى سعر واحد على الأقل.' : 'Il faut garder au moins un tarif.');
+    }
+  };
+
   // Filter products for price management
   const filteredProducts = products.filter((p) => {
     if (selectedCategoryFilter !== 'all' && p.categoryId !== selectedCategoryFilter) return false;
@@ -312,6 +341,19 @@ export const ParametresView: React.FC<Props> = ({
             }`}
           >
             <span>{t.tabTables}</span>
+          </button>
+
+          <button
+            type="button"
+            onClick={() => setActiveSubTab('delivery')}
+            className={`px-3.5 py-2 rounded-xl transition-all flex items-center gap-2 ${
+              activeSubTab === 'delivery'
+                ? 'bg-emerald-500 text-zinc-950 shadow-md shadow-emerald-500/20'
+                : 'text-zinc-400 hover:text-white'
+            }`}
+          >
+            <Bike className="w-4 h-4" />
+            <span>{isArabic ? 'أسعار التوصيل' : 'Livraison'}</span>
           </button>
 
           <button
@@ -834,6 +876,64 @@ export const ParametresView: React.FC<Props> = ({
         )}
 
         {/* ========================================================================= */}
+        {/* TAB: FRAIS DE LIVRAISON                                                   */}
+        {/* ========================================================================= */}
+        {activeSubTab === 'delivery' && (
+          <div className="space-y-6 max-w-4xl mx-auto">
+            <div className="p-5 rounded-2xl bg-zinc-900 border border-zinc-800 space-y-4">
+              <div>
+                <h3 className="font-bold text-white text-base">
+                  {isArabic ? 'أسعار التوصيل' : 'Frais de livraison'}
+                </h3>
+                <p className="text-xs text-zinc-400">
+                  {isArabic
+                    ? 'هذه الأسعار تظهر كأزرار في شاشة الصندوق عند اختيار التوصيل. أضف سعراً جديداً أو احذف سعراً لا تحتاجه.'
+                    : 'Ces tarifs s\'affichent sous forme de boutons dans la caisse pour une livraison. Ajoutez ou supprimez un tarif.'}
+                </p>
+              </div>
+
+              <form onSubmit={handleAddDeliveryFee} className="flex gap-2 pt-2">
+                <input
+                  type="number"
+                  min="0"
+                  step="1"
+                  placeholder={isArabic ? 'مثال: 12' : 'Ex: 12'}
+                  value={newFeeInput}
+                  onChange={(e) => setNewFeeInput(e.target.value)}
+                  className="flex-1 bg-zinc-950 border border-zinc-700 rounded-xl px-3 py-2 text-xs text-white font-mono focus:outline-none focus:border-emerald-500"
+                />
+                <button
+                  type="submit"
+                  className="py-2 px-5 rounded-xl text-xs font-bold text-zinc-950 bg-emerald-400 hover:bg-emerald-300 flex items-center gap-1.5 shrink-0 shadow-md shadow-emerald-500/20"
+                >
+                  <Plus className="w-4 h-4" />
+                  <span>{isArabic ? 'إضافة سعر' : 'Ajouter le tarif'}</span>
+                </button>
+              </form>
+            </div>
+
+            <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 gap-3">
+              {deliveryFees.map((fee) => (
+                <div
+                  key={fee}
+                  className="p-3.5 rounded-2xl bg-zinc-900 border border-zinc-800 flex items-center justify-between hover:border-zinc-700 transition-colors shadow-xs"
+                >
+                  <span className="font-black text-emerald-400 font-mono text-lg">{fee} DH</span>
+                  <button
+                    type="button"
+                    onClick={() => handleRemoveDeliveryFee(fee)}
+                    className="p-1.5 rounded-lg text-rose-400 hover:text-rose-300 bg-zinc-950 hover:bg-rose-950"
+                    title={isArabic ? 'حذف' : 'Supprimer'}
+                  >
+                    <Trash2 className="w-3.5 h-3.5" />
+                  </button>
+                </div>
+              ))}
+            </div>
+          </div>
+        )}
+
+        {/* ========================================================================= */}
         {/* TAB: IMPRIMANTE THERMIQUE                                                 */}
         {/* ========================================================================= */}
         {activeSubTab === 'printer' && (
@@ -919,7 +1019,7 @@ export const ParametresView: React.FC<Props> = ({
                       className="w-full bg-zinc-950 text-white border border-zinc-700 rounded-xl px-3 py-2 text-xs focus:outline-none focus:border-emerald-500"
                     >
                       <option value={1}>{isArabic ? '1 تذكرة (الزبون فقط)' : '1 ticket (Client seulement)'}</option>
-                      <option value={2}>{isArabic ? '2 تذاكر ملتصقة (المطبخ + الزبون)' : '2 tickets collés (Cuisine + Client)'}</option>
+                      <option value={2}>{isArabic ? '2 تذكرتان منفصلتان (الزبون + المطبخ)' : '2 tickets séparés (Client + Cuisine)'}</option>
                     </select>
                   </div>
 
@@ -938,34 +1038,6 @@ export const ParametresView: React.FC<Props> = ({
                       <label htmlFor="autoPrintCheckbox" className="text-xs text-zinc-300 cursor-pointer">
                         {isArabic ? 'طباعة مباشرة وفورية عند الضغط' : 'Imprimer directement sans étapes intermédiaires'}
                       </label>
-                    </div>
-                  </div>
-
-                  <div className="md:col-span-2">
-                    <div className="bg-zinc-950 p-3 rounded-xl border border-zinc-800 space-y-1.5">
-                      <div className="flex items-center justify-between">
-                        <div>
-                          <div className="text-xs font-bold text-white">
-                            {isArabic ? 'بون التوصيل بنمط عريض (Paysage / Landscape)' : 'Bon de Livraison en Format Paysage (Landscape)'}
-                          </div>
-                          <div className="text-[11px] text-zinc-400">
-                            {isArabic ? 'تنسيق مخصص للموزع يبرز رقم الهاتف والمنطقة' : 'Format horizontal optimisé avec numéro de téléphone et zone de livraison'}
-                          </div>
-                        </div>
-                        <input
-                          type="checkbox"
-                          checked={formData.landscapeLivraison}
-                          onChange={(e) =>
-                            setFormData({ ...formData, landscapeLivraison: e.target.checked })
-                          }
-                          className="w-5 h-5 accent-emerald-500"
-                        />
-                      </div>
-                      <div className="text-[11px] text-amber-400 font-medium pt-1 border-t border-zinc-800/80">
-                        {isArabic
-                          ? '⚠️ يُفضّل تعطيله إذا كنت تستخدم فقط طابعة حرارية ذات الرول (Thermal Roll).'
-                          : '⚠️ À désactiver si vous utilisez uniquement une imprimante thermique à rouleau.'}
-                      </div>
                     </div>
                   </div>
                 </div>
