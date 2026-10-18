@@ -11,7 +11,7 @@ import { ProduitsView } from './components/ProduitsView';
 import { ParametresView } from './components/ParametresView';
 import { storage } from './services/storage';
 import { I18nService, AppLanguage } from './services/i18n';
-import { Order, PrinterSettings, DailyReport } from './types/pos';
+import { Order, PrinterSettings } from './types/pos';
 import { Menu } from 'lucide-react';
 
 export default function App() {
@@ -30,25 +30,30 @@ export default function App() {
   const [printerSettings, setPrinterSettings] = useState<PrinterSettings>(
     storage.getPrinterSettings()
   );
+  // The working day is automatic (computer clock, day starts at BUSINESS_DAY_START_HOUR in storage.ts)
   const [activeBusinessDate, setActiveBusinessDate] = useState<string>(
     storage.getActiveBusinessDate()
-  );
-  const [dailyReport, setDailyReport] = useState<DailyReport>(
-    storage.getDailyReport(storage.getActiveBusinessDate())
   );
 
   // Load and refresh state from local storage
   const refreshOrders = () => {
-    const all = storage.getAllOrders();
-    setOrders(all);
-    const currDate = storage.getActiveBusinessDate();
-    setActiveBusinessDate(currDate);
-    setDailyReport(storage.getDailyReport(currDate));
+    setOrders(storage.getAllOrders());
+    setActiveBusinessDate(storage.getActiveBusinessDate());
   };
 
   useEffect(() => {
     refreshOrders();
   }, []);
+
+  // Automatically switch to the new working day (checked every 30 seconds)
+  useEffect(() => {
+    const timer = setInterval(() => {
+      if (storage.getActiveBusinessDate() !== activeBusinessDate) {
+        refreshOrders();
+      }
+    }, 30000);
+    return () => clearInterval(timer);
+  }, [activeBusinessDate]);
 
   const handleOrderCreated = (_newOrder: Order) => {
     refreshOrders();
@@ -56,12 +61,6 @@ export default function App() {
 
   const handleOpenCaisseForTable = (tableNum: string) => {
     setPresetTable(tableNum);
-    setActiveTab('caisse');
-  };
-
-  const handleShiftClosed = (newDate: string) => {
-    setActiveBusinessDate(newDate);
-    refreshOrders();
     setActiveTab('caisse');
   };
 
@@ -178,10 +177,8 @@ export default function App() {
 
           {activeTab === 'rapport' && (
             <RapportView
-              report={dailyReport}
               printerSettings={printerSettings}
               activeBusinessDate={activeBusinessDate}
-              onShiftClosed={handleShiftClosed}
             />
           )}
 
