@@ -1,7 +1,6 @@
 import React, { useState } from 'react';
 import { DailyReport, PrinterSettings } from '../types/pos';
-import { storage } from '../services/storage';
-import { getBusinessDateString, shiftBusinessDate } from '../services/businessDate';
+import { getBusinessDateNow } from '../services/storage';
 import { ThermalPrinterService } from '../services/printer';
 import { I18nService } from '../services/i18n';
 import {
@@ -21,6 +20,13 @@ import {
   ChevronLeft,
   ChevronRight,
 } from 'lucide-react';
+
+/** يوم قبل (-1) أو بعد (+1) تاريخ بصيغة YYYY-MM-DD */
+function shiftBusinessDate(date: string, delta: number): string {
+  const [y, m, d] = date.split('-').map(Number);
+  const nd = new Date(y, (m || 1) - 1, (d || 1) + delta);
+  return `${nd.getFullYear()}-${String(nd.getMonth() + 1).padStart(2, '0')}-${String(nd.getDate()).padStart(2, '0')}`;
+}
 
 interface Props {
   report: DailyReport;
@@ -46,12 +52,11 @@ export const RapportView: React.FC<Props> = ({
   const [printError, setPrintError] = useState<string | null>(null);
   const [printSuccess, setPrintSuccess] = useState<boolean>(false);
 
-  const currentBusinessDate = getBusinessDateString();
+  const currentBusinessDate = getBusinessDateNow();
   const isPastDay = activeBusinessDate < currentBusinessDate;
   const canGoNext = activeBusinessDate < currentBusinessDate;
 
   const goToDate = (date: string) => {
-    storage.setActiveBusinessDate(date);
     onChangeDate?.(date);
   };
 
@@ -77,16 +82,9 @@ export const RapportView: React.FC<Props> = ({
   };
 
   const handleConfirmCloseShift = () => {
-    // إغلاق اليوم: الطلبات التالية تُسجَّل في اليوم الموالي.
-    // إن كنا نعرض يوماً سابقاً نرجع إلى يوم العمل الحالي.
-    const nextDate =
-      activeBusinessDate === currentBusinessDate
-        ? shiftBusinessDate(currentBusinessDate, 1)
-        : currentBusinessDate;
-
-    storage.setActiveBusinessDate(nextDate);
+    // اليوم يتغير تلقائياً حسب ساعة الجهاز، فالإغلاق يرجع بنا إلى يوم العمل الحالي
     setShowConfirmClose(false);
-    onShiftClosed(nextDate);
+    onShiftClosed(currentBusinessDate);
   };
 
   return (
