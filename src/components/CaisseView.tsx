@@ -1,5 +1,4 @@
 import React, { useState, useEffect } from 'react';
-import { CATEGORIES } from '../data/categories';
 import { Product } from '../data/products';
 import { getProductImage } from '../data/productImages';
 import {
@@ -15,6 +14,7 @@ import { PrintFailureModal } from './PrintFailureModal';
 import { NumericKeypad } from './NumericKeypad';
 import { ThermalPrinterService } from '../services/printer';
 import { storage } from '../services/storage';
+import { catalog } from '../services/catalogStore';
 import { I18nService } from '../services/i18n';
 import { DeliveryFees } from '../services/deliveryFees';
 import {
@@ -50,6 +50,8 @@ export const CaisseView: React.FC<Props> = ({
 
   // Load products dynamically with custom prices
   const [productsList, setProductsList] = useState<Product[]>([]);
+  // Categories = official ones + the ones added from the Produits screen
+  const categoriesList = catalog.getAllCategories();
   const [tablesList, setTablesList] = useState<string[]>([]);
 
   // Category filter state - default to first category 'tacos'
@@ -84,7 +86,7 @@ export const CaisseView: React.FC<Props> = ({
 
   // Load merged products and tables on mount
   useEffect(() => {
-    const prods = storage.getMergedProducts();
+    const prods = catalog.getAllProducts();
     setProductsList(prods);
     const tbls = storage.getTables();
     setTablesList(tbls);
@@ -286,7 +288,7 @@ export const CaisseView: React.FC<Props> = ({
           <div className={`flex items-center gap-2 text-sm font-bold text-white min-w-0 transition-all ${isSidebarHidden ? 'ps-24' : ''}`}>
             <span className="text-emerald-400 font-display truncate">{t.catalogTitle}</span>
             <span className="text-zinc-500 font-normal text-xs shrink-0 hidden sm:inline">
-              ({productsList.length} {t.availableArticles} • {CATEGORIES.length} {isArabic ? 'أصناف' : 'catégories'})
+              ({productsList.length} {t.availableArticles} • {categoriesList.length} {isArabic ? 'أصناف' : 'catégories'})
             </span>
           </div>
 
@@ -313,7 +315,7 @@ export const CaisseView: React.FC<Props> = ({
         {/* CATEGORY TILES: main screen, one big square per category */}
         {!selectedCategoryId && !searchQuery.trim() ? (
           <div className="flex-1 overflow-y-auto p-3.5 grid grid-cols-3 lg:grid-cols-5 gap-2.5 content-start">
-            {CATEGORIES.map((cat) => {
+            {categoriesList.map((cat) => {
               const count = productsList.filter((p) => p.categoryId === cat.id).length;
               const emojiMap: Record<string, string> = {
                 tacos: '🌮',
@@ -340,7 +342,7 @@ export const CaisseView: React.FC<Props> = ({
                   }}
                   className="flex flex-col items-center justify-center gap-1.5 min-h-[7.5rem] bg-zinc-900 hover:bg-zinc-800 active:scale-95 border border-zinc-800 hover:border-emerald-500/60 rounded-2xl p-3 transition-all duration-150 shadow-md cursor-pointer"
                 >
-                  <span className="text-4xl leading-none">{emojiMap[cat.id] || '🍴'}</span>
+                  <span className="text-4xl leading-none">{emojiMap[cat.id] || cat.icon || '🍴'}</span>
                   <span className="font-display font-black text-sm md:text-base text-white uppercase tracking-wide text-center">
                     {cat.name}
                   </span>
@@ -371,7 +373,7 @@ export const CaisseView: React.FC<Props> = ({
             <strong className="text-white">
               {searchQuery
                 ? `"${searchQuery}"`
-                : CATEGORIES.find((c) => c.id === selectedCategoryId)?.name}
+                : categoriesList.find((c) => c.id === selectedCategoryId)?.name}
             </strong>
             </span>
           </div>
@@ -383,7 +385,8 @@ export const CaisseView: React.FC<Props> = ({
         {/* PRODUCTS GRID: Displays only products for the selected category */}
         <div className="flex-1 overflow-y-auto p-3.5 grid grid-cols-2 sm:grid-cols-2 md:grid-cols-3 lg:grid-cols-3 xl:grid-cols-4 2xl:grid-cols-5 gap-3 content-start">
           {currentCategoryProducts.map((product) => {
-            const image = getProductImage(product.categoryId, product.name);
+            const image =
+              (product as { image?: string }).image || getProductImage(product.categoryId, product.name);
             const fritesOption = product.extras?.find((e) => e.id === 'extra-frites');
 
             return (

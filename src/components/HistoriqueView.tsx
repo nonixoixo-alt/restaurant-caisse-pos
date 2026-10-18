@@ -22,6 +22,8 @@ import {
   Phone,
   CheckCircle2,
   AlertTriangle,
+  ChevronLeft,
+  ChevronRight,
 } from 'lucide-react';
 
 interface Props {
@@ -52,6 +54,15 @@ export const HistoriqueView: React.FC<Props> = ({ printerSettings }) => {
         paymentBreakdown: { especes: 0, carte: 0, virement: 0 },
         ordersCount: 0,
       };
+
+  // Previous / next day arrows
+  const shiftDate = (date: string, delta: number) => {
+    const [y, m, d] = date.split('-').map(Number);
+    const nd = new Date(y, (m || 1) - 1, (d || 1) + delta);
+    return `${nd.getFullYear()}-${String(nd.getMonth() + 1).padStart(2, '0')}-${String(nd.getDate()).padStart(2, '0')}`;
+  };
+  const todayBusinessDate = storage.getActiveBusinessDate();
+  const canGoNextDay = selectedDate < todayBusinessDate;
 
   const formatDateHuman = (dateStr: string) => {
     try {
@@ -136,7 +147,15 @@ export const HistoriqueView: React.FC<Props> = ({ printerSettings }) => {
           </button>
 
           {/* Quick Date Input Picker */}
-          <div className="flex items-center gap-1.5 bg-zinc-900 px-2.5 py-1.5 rounded-xl border border-zinc-700">
+          <div className="flex items-center gap-1.5 bg-zinc-900 px-2 py-1.5 rounded-xl border border-zinc-700">
+            <button
+              type="button"
+              onClick={() => setSelectedDate(shiftDate(selectedDate, -1))}
+              className="p-1 rounded-lg bg-zinc-800 hover:bg-zinc-700 text-zinc-200"
+              title={isArabic ? 'اليوم السابق' : 'Jour précédent'}
+            >
+              <ChevronLeft className="w-4 h-4" />
+            </button>
             <input
               type="date"
               value={selectedDate}
@@ -145,6 +164,15 @@ export const HistoriqueView: React.FC<Props> = ({ printerSettings }) => {
               }}
               className="bg-transparent text-xs text-white font-mono focus:outline-none"
             />
+            <button
+              type="button"
+              onClick={() => setSelectedDate(shiftDate(selectedDate, 1))}
+              disabled={!canGoNextDay}
+              className="p-1 rounded-lg bg-zinc-800 hover:bg-zinc-700 text-zinc-200 disabled:opacity-30"
+              title={isArabic ? 'اليوم التالي' : 'Jour suivant'}
+            >
+              <ChevronRight className="w-4 h-4" />
+            </button>
           </div>
 
           {/* Button: Télécharger le rapport (PDF) */}
