@@ -10,12 +10,28 @@ const STORAGE_CUSTOM_PRODUCTS_KEY = 'restaurant_pos_custom_products_v2';
 const STORAGE_TABLES_KEY = 'restaurant_pos_tables_v2';
 const STORAGE_BRAND_KEY = 'restaurant_pos_brand_v2';
 
-export function getTodayDateString(): string {
-  const now = new Date();
-  const year = now.getFullYear();
-  const month = String(now.getMonth() + 1).padStart(2, '0');
-  const day = String(now.getDate()).padStart(2, '0');
+/**
+ * The working day starts at this hour (computer clock, 24h).
+ * An order made at 01:30 at night still belongs to the PREVIOUS day.
+ * Change this number if your restaurant closes later/earlier.
+ */
+export const BUSINESS_DAY_START_HOUR = 5;
+
+/**
+ * The current working day, computed automatically from the computer clock:
+ * the calendar date of (now - BUSINESS_DAY_START_HOUR hours), as YYYY-MM-DD.
+ */
+export function getBusinessDateNow(now: Date = new Date()): string {
+  const shifted = new Date(now.getTime() - BUSINESS_DAY_START_HOUR * 60 * 60 * 1000);
+  const year = shifted.getFullYear();
+  const month = String(shifted.getMonth() + 1).padStart(2, '0');
+  const day = String(shifted.getDate()).padStart(2, '0');
   return `${year}-${month}-${day}`;
+}
+
+/** "Today" for the whole app = the current working day. */
+export function getTodayDateString(): string {
+  return getBusinessDateNow();
 }
 
 export const DEFAULT_BRAND_NAME = 'ILAMSA FOOD';
@@ -49,6 +65,11 @@ class StorageService {
       // Clear legacy demo keys if they exist from prior versions
       if (localStorage.getItem('restaurant_pos_orders_v1')) {
         localStorage.removeItem('restaurant_pos_orders_v1');
+      }
+
+      // The working day is now automatic: remove the old manually stored date
+      if (localStorage.getItem(STORAGE_CURRENT_DATE_KEY)) {
+        localStorage.removeItem(STORAGE_CURRENT_DATE_KEY);
       }
 
       const raw = localStorage.getItem(STORAGE_ORDERS_KEY);
@@ -233,15 +254,15 @@ class StorageService {
     }
   }
 
-  // ================= BUSINESS DATE =================
+  // ================= BUSINESS DATE (AUTOMATIC) =================
+  /** Current working day, always computed from the computer clock. */
   public getActiveBusinessDate(): string {
-    if (typeof window === 'undefined') return getTodayDateString();
-    return localStorage.getItem(STORAGE_CURRENT_DATE_KEY) || getTodayDateString();
+    return getBusinessDateNow();
   }
 
-  public setActiveBusinessDate(date: string): void {
-    if (typeof window === 'undefined') return;
-    localStorage.setItem(STORAGE_CURRENT_DATE_KEY, date);
+  /** Kept only so older code still compiles. The working day is automatic now. */
+  public setActiveBusinessDate(_date: string): void {
+    // intentionally empty
   }
 
   // ================= TABLES MANAGEMENT =================
