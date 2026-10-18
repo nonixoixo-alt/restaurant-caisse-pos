@@ -16,6 +16,7 @@ import { NumericKeypad } from './NumericKeypad';
 import { ThermalPrinterService } from '../services/printer';
 import { storage } from '../services/storage';
 import { I18nService } from '../services/i18n';
+import { DeliveryFees } from '../services/deliveryFees';
 import {
   Plus,
   Minus,
@@ -28,9 +29,6 @@ import {
   UtensilsCrossed,
   Hash,
 } from 'lucide-react';
-
-// Delivery fee choices shown as buttons (change the numbers here to change the choices)
-const DELIVERY_FEE_OPTIONS = [8, 10, 15];
 
 interface Props {
   printerSettings: PrinterSettings;
@@ -66,7 +64,12 @@ export const CaisseView: React.FC<Props> = ({
 
   // Order Details
   const [tableNumber, setTableNumber] = useState<string>(selectedTablePreset || 'Table 1');
-  const [deliveryFee, setDeliveryFee] = useState<number>(15);
+  // Delivery fee choices come from Settings > Livraison (default 5, 7, 8, 10, 15)
+  const deliveryFeeOptions = DeliveryFees.get();
+  const [deliveryFee, setDeliveryFee] = useState<number>(() => {
+    const fees = DeliveryFees.get();
+    return fees.includes(15) ? 15 : fees[0];
+  });
   const [cashTendered, setCashTendered] = useState<string>('');
 
   // Keypad modal state
@@ -534,7 +537,7 @@ export const CaisseView: React.FC<Props> = ({
             <div className="bg-zinc-900/90 p-2 rounded-xl border border-zinc-800/90 text-xs space-y-1.5">
               <div className="text-[11px] text-zinc-400 px-0.5">{t.deliveryFeeLabel}</div>
               <div className="grid grid-cols-3 gap-1.5">
-                {DELIVERY_FEE_OPTIONS.map((fee) => (
+                {deliveryFeeOptions.map((fee) => (
                   <button
                     key={fee}
                     type="button"
