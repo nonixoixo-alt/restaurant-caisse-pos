@@ -1,6 +1,7 @@
 import React, { useState } from 'react';
 import { DailyReport, PrinterSettings } from '../types/pos';
-import { storage, getTodayDateString } from '../services/storage';
+import { storage } from '../services/storage';
+import { getBusinessDateString, shiftBusinessDate } from '../services/businessDate';
 import { ThermalPrinterService } from '../services/printer';
 import { I18nService } from '../services/i18n';
 import {
@@ -17,6 +18,8 @@ import {
   AlertTriangle,
   RotateCw,
   X,
+  ChevronLeft,
+  ChevronRight,
 } from 'lucide-react';
 
 interface Props {
@@ -24,6 +27,8 @@ interface Props {
   printerSettings: PrinterSettings;
   activeBusinessDate: string;
   onShiftClosed: (newDate: string) => void;
+  /** اختياري: يفعّل سهمي اليوم السابق/التالي (يمرّره App.tsx) */
+  onChangeDate?: (date: string) => void;
 }
 
 export const RapportView: React.FC<Props> = ({
@@ -31,6 +36,7 @@ export const RapportView: React.FC<Props> = ({
   printerSettings,
   activeBusinessDate,
   onShiftClosed,
+  onChangeDate,
 }) => {
   const t = I18nService.t();
   const isArabic = I18nService.getLang() === 'ar';
@@ -39,6 +45,15 @@ export const RapportView: React.FC<Props> = ({
   const [isPrintingReport, setIsPrintingReport] = useState<boolean>(false);
   const [printError, setPrintError] = useState<string | null>(null);
   const [printSuccess, setPrintSuccess] = useState<boolean>(false);
+
+  const currentBusinessDate = getBusinessDateString();
+  const isPastDay = activeBusinessDate < currentBusinessDate;
+  const canGoNext = activeBusinessDate < currentBusinessDate;
+
+  const goToDate = (date: string) => {
+    storage.setActiveBusinessDate(date);
+    onChangeDate?.(date);
+  };
 
   // Print Daily Report to thermal printer using real printer service
   const handlePrintDailyReport = async () => {
@@ -62,17 +77,12 @@ export const RapportView: React.FC<Props> = ({
   };
 
   const handleConfirmCloseShift = () => {
-    const today = getTodayDateString();
-    let nextDate = today;
-
-    if (activeBusinessDate === today) {
-      const tomorrow = new Date();
-      tomorrow.setDate(tomorrow.getDate() + 1);
-      const y = tomorrow.getFullYear();
-      const m = String(tomorrow.getMonth() + 1).padStart(2, '0');
-      const d = String(tomorrow.getDate()).padStart(2, '0');
-      nextDate = `${y}-${m}-${d}`;
-    }
+    // إغلاق اليوم: الطلبات التالية تُسجَّل في اليوم الموالي.
+    // إن كنا نعرض يوماً سابقاً نرجع إلى يوم العمل الحالي.
+    const nextDate =
+      activeBusinessDate === currentBusinessDate
+        ? shiftBusinessDate(currentBusinessDate, 1)
+        : currentBusinessDate;
 
     storage.setActiveBusinessDate(nextDate);
     setShowConfirmClose(false);
@@ -90,8 +100,31 @@ export const RapportView: React.FC<Props> = ({
           <div>
             <h2 className="text-lg font-bold text-white flex items-center gap-2">
               {t.rapportTitle}
-              <span className="text-xs font-mono bg-zinc-800 text-emerald-400 px-2 py-0.5 rounded-full border border-zinc-700">
-                {activeBusinessDate}
+              <span className="flex items-center gap-1">
+                {onChangeDate && (
+                  <button
+                    type="button"
+                    onClick={() => goToDate(shiftBusinessDate(activeBusinessDate, -1))}
+                    className="w-6 h-6 rounded-lg bg-zinc-800 border border-zinc-700 text-zinc-300 hover:text-white flex items-center justify-center"
+                    aria-label={isArabic ? 'اليوم السابق' : 'Jour précédent'}
+                  >
+                    <ChevronLeft className="w-4 h-4" />
+                  </button>
+                )}
+                <span className="text-xs font-mono bg-zinc-800 text-emerald-400 px-2 py-0.5 rounded-full border border-zinc-700">
+                  {activeBusinessDate}
+                </span>
+                {onChangeDate && (
+                  <button
+                    type="button"
+                    onClick={() => goToDate(shiftBusinessDate(activeBusinessDate, 1))}
+                    disabled={!canGoNext}
+                    className="w-6 h-6 rounded-lg bg-zinc-800 border border-zinc-700 text-zinc-300 hover:text-white disabled:opacity-30 disabled:hover:text-zinc-300 flex items-center justify-center"
+                    aria-label={isArabic ? 'اليوم التالي' : 'Jour suivant'}
+                  >
+                    <ChevronRight className="w-4 h-4" />
+                  </button>
+                )}
               </span>
             </h2>
             <p className="text-xs text-zinc-400">
@@ -118,14 +151,16 @@ export const RapportView: React.FC<Props> = ({
             <span>{isPrintingReport ? (isArabic ? 'جارٍ الطباعة...' : 'Impression en cours...') : t.btnPrintReport}</span>
           </button>
 
-          <button
-            type="button"
-            onClick={() => setShowConfirmClose(true)}
-            className="py-2.5 px-3.5 rounded-xl text-xs font-bold bg-rose-500/10 hover:bg-rose-500/20 text-rose-400 border border-rose-500/30 flex items-center gap-1.5 transition-colors"
-          >
-            <Lock className="w-4 h-4" />
-            <span>{t.btnCloseShift}</span>
-          </button>
+          {!isPastDay && (
+            <button
+              type="button"
+              onClick={() => setShowConfirmClose(true)}
+              className="py-2.5 px-3.5 rounded-xl text-xs font-bold bg-rose-500/10 hover:bg-rose-500/20 text-rose-400 border border-rose-500/30 flex items-center gap-1.5 transition-colors"
+            >
+              <Lock className="w-4 h-4" />
+              <span>{t.btnCloseShift}</span>
+            </button>
+          )}
         </div>
       </div>
 
@@ -184,7 +219,13 @@ export const RapportView: React.FC<Props> = ({
             </div>
 
             {/* Quick status badges */}
-            <div className="flex gap-2">
+            <div className="flex gap-2 flex-wrap">
+              <div className="bg-emerald-500/10 border border-emerald-500/30 p-3 rounded-2xl text-center min-w-[100px]">
+                <div className="text-[10px] text-emerald-400 uppercase font-mono">
+                  {isArabic ? 'الطلبات' : 'Commandes'}
+                </div>
+                <div className="text-base font-bold text-white font-display">{report.ordersCount}</div>
+              </div>
               <div className="bg-zinc-950/80 border border-zinc-800 p-3 rounded-2xl text-center min-w-[100px]">
                 <div className="text-[10px] text-zinc-400 uppercase font-mono">{t.paymentEspeces}</div>
                 <div className="text-base font-bold text-white font-display">
@@ -382,6 +423,10 @@ export const RapportView: React.FC<Props> = ({
               <div className="flex justify-between">
                 <span className="text-zinc-400">{isArabic ? 'المبلغ المراد إغلاقه:' : 'Total à clôturer :'}</span>
                 <span className="text-emerald-400 font-bold">{report.totalGeneral} DH</span>
+              </div>
+              <div className="flex justify-between">
+                <span className="text-zinc-400">{isArabic ? 'عدد الطلبات:' : 'Commandes :'}</span>
+                <span className="text-white">{report.ordersCount}</span>
               </div>
               <div className="flex justify-between">
                 <span className="text-zinc-400">{isArabic ? 'التاريخ المؤرشف:' : 'Date archivée :'}</span>
