@@ -172,7 +172,7 @@ class StorageService {
       aEmporter: { count: 0, total: 0 },
       surPlace: { count: 0, total: 0 },
       totalGeneral: 0,
-      paymentBreakdown: { especes: 0, carte: 0, virement: 0 },
+      paymentBreakdown: { especes: 0, carte: 0, virement: 0, credit: 0 },
       ordersCount: orders.length,
     };
 
@@ -180,6 +180,7 @@ class StorageService {
       if (o.paymentMethod === 'especes') report.paymentBreakdown.especes += o.total;
       else if (o.paymentMethod === 'carte') report.paymentBreakdown.carte += o.total;
       else if (o.paymentMethod === 'virement') report.paymentBreakdown.virement += o.total;
+      else if (o.paymentMethod === 'credit') report.paymentBreakdown.credit = (report.paymentBreakdown.credit || 0) + o.total;
 
       report.totalGeneral += o.total;
 
