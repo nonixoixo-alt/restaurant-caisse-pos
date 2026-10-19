@@ -301,9 +301,9 @@ export const CreditView: React.FC<Props> = ({ onClose, onChanged }) => {
                 {history.map((h) => (
                   <div
                     key={`${h.type}-${h.id}`}
-                    className="p-2.5 rounded-xl bg-zinc-900 border border-zinc-800 flex items-center justify-between gap-3 text-xs"
+                    className="p-2.5 rounded-xl bg-zinc-900 border border-zinc-800 flex items-start justify-between gap-3 text-xs"
                   >
-                    <div className="min-w-0">
+                    <div className="min-w-0 flex-1">
                       <div className="font-bold text-white">
                         {h.type === 'order'
                           ? `${isArabic ? 'طلب' : 'Commande'} ${h.label}`
@@ -312,6 +312,24 @@ export const CreditView: React.FC<Props> = ({ onClose, onChanged }) => {
                           : 'Paiement'}
                       </div>
                       <div className="text-[10px] text-zinc-500 font-mono">{formatDate(h.date)}</div>
+                      {h.type === 'order' && h.items && (
+                        <div className="mt-1.5 space-y-0.5 border-t border-zinc-800 pt-1.5">
+                          {h.items.map((it, i) => (
+                            <div key={i} className="text-[11px] text-zinc-300 flex justify-between gap-3">
+                              <span className="truncate">
+                                {it.quantity} × {it.name}
+                              </span>
+                              <span className="font-mono text-zinc-400 shrink-0">{fmt(it.total)} DH</span>
+                            </div>
+                          ))}
+                          {!!h.deliveryFee && (
+                            <div className="text-[11px] text-zinc-400 flex justify-between gap-3">
+                              <span>{isArabic ? 'رسوم التوصيل' : 'Livraison'}</span>
+                              <span className="font-mono shrink-0">{fmt(h.deliveryFee)} DH</span>
+                            </div>
+                          )}
+                        </div>
+                      )}
                     </div>
                     <div className="flex items-center gap-2 shrink-0">
                       <span
