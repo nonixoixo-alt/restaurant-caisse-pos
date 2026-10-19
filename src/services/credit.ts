@@ -45,6 +45,8 @@ export interface HistoryEntry {
   date: string; // ISO
   label: string;
   amount: number;
+  items?: { name: string; quantity: number; total: number }[]; // ماذا أخذ الزبون وبكم
+  deliveryFee?: number;
 }
 
 export type PayResult = { ok: true } | { ok: false; error: 'invalid' | 'too_much' | 'save' };
@@ -118,6 +120,14 @@ export const credit = {
       date: o.createdAt,
       label: o.orderNumber,
       amount: o.total,
+      items: o.items.map((it) => ({
+        name: [it.productName, it.selectedSize ? `(${it.selectedSize})` : '', it.extras?.length ? `+ ${it.extras.join(', ')}` : '']
+          .filter(Boolean)
+          .join(' '),
+        quantity: it.quantity,
+        total: it.total,
+      })),
+      deliveryFee: o.deliveryFee || 0,
     }));
     const payments: HistoryEntry[] = this.getCustomerPayments(customerId).map((p) => ({
       type: 'payment',
