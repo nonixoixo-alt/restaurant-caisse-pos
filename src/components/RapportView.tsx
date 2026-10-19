@@ -9,9 +9,6 @@ import {
   Bike,
   ShoppingBag,
   UtensilsCrossed,
-  Banknote,
-  CreditCard,
-  Building2,
   CheckCircle2,
   AlertTriangle,
   RotateCw,
@@ -200,24 +197,6 @@ export const RapportView: React.FC<Props> = ({ printerSettings, activeBusinessDa
                 </div>
                 <div className="text-base font-bold text-white font-display">{report.ordersCount}</div>
               </div>
-              <div className="bg-zinc-950/80 border border-zinc-800 p-3 rounded-2xl text-center min-w-[100px]">
-                <div className="text-[10px] text-zinc-400 uppercase font-mono">{t.paymentEspeces}</div>
-                <div className="text-base font-bold text-white font-display">
-                  {report.paymentBreakdown.especes} DH
-                </div>
-              </div>
-              <div className="bg-zinc-950/80 border border-zinc-800 p-3 rounded-2xl text-center min-w-[100px]">
-                <div className="text-[10px] text-zinc-400 uppercase font-mono">{t.paymentCarte}</div>
-                <div className="text-base font-bold text-white font-display">
-                  {report.paymentBreakdown.carte} DH
-                </div>
-              </div>
-              <div className="bg-zinc-950/80 border border-zinc-800 p-3 rounded-2xl text-center min-w-[100px]">
-                <div className="text-[10px] text-zinc-400 uppercase font-mono">{t.paymentVirement}</div>
-                <div className="text-base font-bold text-white font-display">
-                  {report.paymentBreakdown.virement} DH
-                </div>
-              </div>
             </div>
           </div>
         </div>
@@ -340,66 +319,6 @@ export const RapportView: React.FC<Props> = ({ printerSettings, activeBusinessDa
             <div className="p-4 rounded-xl bg-zinc-950 border border-zinc-800">
               <div className="text-[11px] text-zinc-500">{isArabic ? 'مجموع ديون الزبائن' : 'Total dû par les clients'}</div>
               <div className="text-lg font-black text-amber-400 font-display">{totalOutstanding} DH</div>
-            </div>
-          </div>
-        </div>
-
-        {/* SECTION PAIEMENTS */}
-        <div className="p-5 rounded-2xl bg-zinc-900 border border-zinc-800 space-y-4">
-          <h3 className="font-bold text-white text-sm uppercase tracking-wider">
-            {t.breakdownPayments}
-          </h3>
-
-          <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
-            <div className="p-4 rounded-xl bg-zinc-950 border border-zinc-800 flex items-center justify-between">
-              <div className="flex items-center gap-3">
-                <div className="w-10 h-10 rounded-xl bg-emerald-500/10 text-emerald-400 flex items-center justify-center">
-                  <Banknote className="w-5 h-5" />
-                </div>
-                <div>
-                  <div className="text-xs font-bold text-white">{t.paymentEspeces}</div>
-                  <div className="text-[11px] text-zinc-500">{t.physicalCash}</div>
-                </div>
-              </div>
-              <div className="text-right">
-                <div className="text-lg font-black text-emerald-400 font-display">
-                  {report.paymentBreakdown.especes} DH
-                </div>
-              </div>
-            </div>
-
-            <div className="p-4 rounded-xl bg-zinc-950 border border-zinc-800 flex items-center justify-between">
-              <div className="flex items-center gap-3">
-                <div className="w-10 h-10 rounded-xl bg-blue-500/10 text-blue-400 flex items-center justify-center">
-                  <CreditCard className="w-5 h-5" />
-                </div>
-                <div>
-                  <div className="text-xs font-bold text-white">{t.paymentCarte}</div>
-                  <div className="text-[11px] text-zinc-500">{t.tpeCard}</div>
-                </div>
-              </div>
-              <div className="text-right">
-                <div className="text-lg font-black text-blue-400 font-display">
-                  {report.paymentBreakdown.carte} DH
-                </div>
-              </div>
-            </div>
-
-            <div className="p-4 rounded-xl bg-zinc-950 border border-zinc-800 flex items-center justify-between">
-              <div className="flex items-center gap-3">
-                <div className="w-10 h-10 rounded-xl bg-purple-500/10 text-purple-400 flex items-center justify-center">
-                  <Building2 className="w-5 h-5" />
-                </div>
-                <div>
-                  <div className="text-xs font-bold text-white">{t.paymentVirement}</div>
-                  <div className="text-[11px] text-zinc-500">{t.bankTransfer}</div>
-                </div>
-              </div>
-              <div className="text-right">
-                <div className="text-lg font-black text-purple-400 font-display">
-                  {report.paymentBreakdown.virement} DH
-                </div>
-              </div>
             </div>
           </div>
         </div>
