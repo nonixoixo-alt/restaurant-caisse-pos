@@ -1,5 +1,5 @@
 export type OrderType = 'livraison' | 'a_emporter' | 'sur_place';
-export type PaymentMethod = 'especes' | 'carte' | 'virement';
+export type PaymentMethod = 'especes' | 'carte' | 'virement' | 'credit';
 export type OrderStatus = 'validee' | 'en_cours' | 'livree' | 'annulee';
 
 export const DELIVERY_LOCATIONS = [
@@ -65,12 +65,30 @@ export interface Order {
   changeReturned?: number;
   customerName?: string;
   customerPhone?: string;
+  customerId?: string; // credit customer (when paymentMethod === 'credit')
   deliveryAddress?: string; // used for Lieu / Zone
   deliveryLocation?: string; // e.g. 'دراركة'
   tableNumber?: string;
   items: OrderItem[];
   printed: boolean;
   notes?: string;
+}
+
+// ---------- Crédit (client pays later) ----------
+export interface Customer {
+  id: string;
+  name: string;
+  phone?: string;
+  createdAt: string; // ISO
+}
+
+export interface CreditPayment {
+  id: string;
+  customerId: string;
+  amount: number;
+  createdAt: string; // ISO
+  businessDate: string; // YYYY-MM-DD (day the money was collected)
+  note?: string;
 }
 
 export interface PrinterSettings {
@@ -107,6 +125,8 @@ export interface DailyReport {
     especes: number;
     carte: number;
     virement: number;
+    credit?: number; // sold on credit this day (not yet collected)
   };
+  creditCollected?: number; // credit debts collected this day
   ordersCount: number;
 }
