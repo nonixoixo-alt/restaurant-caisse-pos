@@ -1,6 +1,6 @@
 import React, { useState, useEffect } from 'react';
 import { PrinterSettings } from '../types/pos';
-import { storage } from '../services/storage';
+import { credit } from '../services/credit';
 import { ThermalPrinterService } from '../services/printer';
 import { I18nService } from '../services/i18n';
 import {
@@ -47,7 +47,10 @@ export const RapportView: React.FC<Props> = ({ printerSettings, activeBusinessDa
   }, [activeBusinessDate]);
 
   const canGoNext = viewDate < activeBusinessDate;
-  const report = storage.getDailyReport(viewDate);
+  const report = credit.getDailyReportWithCredit(viewDate);
+  const creditSold = report.paymentBreakdown.credit || 0;
+  const creditCollected = report.creditCollected || 0;
+  const totalOutstanding = credit.getTotalOutstanding();
 
   // Print Daily Report to thermal printer using real printer service
   const handlePrintDailyReport = async () => {
@@ -310,6 +313,33 @@ export const RapportView: React.FC<Props> = ({ printerSettings, activeBusinessDa
                   {report.surPlace.total} DH
                 </span>
               </div>
+            </div>
+          </div>
+        </div>
+
+        {/* SECTION CRÉDIT */}
+        <div className="p-5 rounded-2xl bg-zinc-900 border border-amber-500/20 space-y-4">
+          <h3 className="font-bold text-white text-sm uppercase tracking-wider">
+            {isArabic ? 'الكريدي' : 'Crédit clients'}
+          </h3>
+          <div className="grid grid-cols-1 md:grid-cols-4 gap-4">
+            <div className="p-4 rounded-xl bg-zinc-950 border border-zinc-800">
+              <div className="text-[11px] text-zinc-500">{isArabic ? 'كريدي اليوم (لم يُقبض)' : 'Crédit du jour (à recevoir)'}</div>
+              <div className="text-lg font-black text-amber-400 font-display">{creditSold} DH</div>
+            </div>
+            <div className="p-4 rounded-xl bg-zinc-950 border border-zinc-800">
+              <div className="text-[11px] text-zinc-500">{isArabic ? 'ديون قُبضت اليوم' : 'Dettes encaissées ce jour'}</div>
+              <div className="text-lg font-black text-emerald-400 font-display">{creditCollected} DH</div>
+            </div>
+            <div className="p-4 rounded-xl bg-zinc-950 border border-zinc-800">
+              <div className="text-[11px] text-zinc-500">{isArabic ? 'النقد في الصندوق (نقداً + ديون مقبوضة)' : 'Espèces en caisse (ventes + dettes encaissées)'}</div>
+              <div className="text-lg font-black text-white font-display">
+                {Math.round((report.paymentBreakdown.especes + creditCollected) * 100) / 100} DH
+              </div>
+            </div>
+            <div className="p-4 rounded-xl bg-zinc-950 border border-zinc-800">
+              <div className="text-[11px] text-zinc-500">{isArabic ? 'مجموع ديون الزبائن' : 'Total dû par les clients'}</div>
+              <div className="text-lg font-black text-amber-400 font-display">{totalOutstanding} DH</div>
             </div>
           </div>
         </div>

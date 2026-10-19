@@ -1,5 +1,6 @@
 import React, { useState } from 'react';
 import { storage } from '../services/storage';
+import { credit } from '../services/credit';
 import { Order, DailyReport, PrinterSettings } from '../types/pos';
 import { ThermalPrinterService } from '../services/printer';
 import { generateDailyReportPDF } from '../services/pdfGenerator';
@@ -44,7 +45,7 @@ export const HistoriqueView: React.FC<Props> = ({ printerSettings }) => {
 
   const selectedOrders: Order[] = selectedDate ? storage.getOrdersByDate(selectedDate) : [];
   const report: DailyReport = selectedDate
-    ? storage.getDailyReport(selectedDate)
+    ? credit.getDailyReportWithCredit(selectedDate)
     : {
         businessDate: selectedDate || '',
         livraison: { count: 0, subtotal: 0, deliveryFees: 0, total: 0 },

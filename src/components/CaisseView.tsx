@@ -15,6 +15,9 @@ import { NumericKeypad } from './NumericKeypad';
 import { ThermalPrinterService } from '../services/printer';
 import { storage } from '../services/storage';
 import { catalog } from '../services/catalogStore';
+import { credit } from '../services/credit';
+import { CreditView } from './CreditView';
+import { UserPlus, BookUser } from 'lucide-react';
 import { I18nService } from '../services/i18n';
 import { DeliveryFees } from '../services/deliveryFees';
 import {
@@ -62,7 +65,14 @@ export const CaisseView: React.FC<Props> = ({
   const [cartItems, setCartItems] = useState<CartItem[]>([]);
   const [orderType, setOrderType] = useState<OrderType>(selectedTablePreset ? 'sur_place' : 'sur_place');
   // Payment method choice was removed: every order is recorded as cash.
-  const paymentMethod: PaymentMethod = 'especes';
+  const [payByCredit, setPayByCredit] = useState<boolean>(false);
+  const [creditCustomers, setCreditCustomers] = useState(() => credit.getCustomers());
+  const [creditCustomerId, setCreditCustomerId] = useState<string>('');
+  const [showCreditScreen, setShowCreditScreen] = useState<boolean>(false);
+  const [showNewCustomer, setShowNewCustomer] = useState<boolean>(false);
+  const [newCustName, setNewCustName] = useState<string>('');
+  const [newCustPhone, setNewCustPhone] = useState<string>('');
+  const paymentMethod: PaymentMethod = payByCredit ? 'credit' : 'especes';
 
   // Order Details
   const [tableNumber, setTableNumber] = useState<string>(selectedTablePreset || 'Table 1');
@@ -114,6 +124,9 @@ export const CaisseView: React.FC<Props> = ({
   const numericTendered = parseFloat(cashTendered) || 0;
   const changeDue = numericTendered > finalTotal ? numericTendered - finalTotal : 0;
   const isCashInsufficient = paymentMethod === 'especes' && cashTendered !== '' && numericTendered < finalTotal;
+  const isCreditMissing = payByCredit && !creditCustomerId;
+  const selectedCreditCustomer = creditCustomers.find((c) => c.id === creditCustomerId);
+  const creditBalanceBefore = creditCustomerId ? credit.getBalance(creditCustomerId) : 0;
 
   // Add product to cart logic
   const handleProductClick = (product: Product) => {
@@ -190,11 +203,27 @@ export const CaisseView: React.FC<Props> = ({
   const clearCart = () => {
     setCartItems([]);
     setCashTendered('');
+    setPayByCredit(false);
+    setCreditCustomerId('');
+    setShowNewCustomer(false);
+  };
+
+  const handleAddCreditCustomer = () => {
+    const c = credit.addCustomer(newCustName, newCustPhone);
+    if (!c) {
+      alert(isArabic ? 'الاسم مطلوب أو الزبون موجود مسبقاً' : 'Nom requis ou client déjà existant');
+      return;
+    }
+    setCreditCustomers(credit.getCustomers());
+    setCreditCustomerId(c.id);
+    setNewCustName('');
+    setNewCustPhone('');
+    setShowNewCustomer(false);
   };
 
   // Direct 1-Tap Validate & Print
   const handleValidateAndPrint = async (shouldPrint = true) => {
-    if (cartItems.length === 0 || isCashInsufficient) return;
+    if (cartItems.length === 0 || isCashInsufficient || isCreditMissing) return;
     setIsSubmitting(true);
 
     try {
@@ -212,8 +241,11 @@ export const CaisseView: React.FC<Props> = ({
         subtotal,
         deliveryFee: orderType === 'livraison' ? Number(deliveryFee || 0) : 0,
         total: finalTotal,
-        amountReceived: numericTendered > 0 ? numericTendered : undefined,
-        changeReturned: changeDue > 0 ? changeDue : undefined,
+        amountReceived: !payByCredit && numericTendered > 0 ? numericTendered : undefined,
+        changeReturned: !payByCredit && changeDue > 0 ? changeDue : undefined,
+        ...(payByCredit
+          ? { customerId: creditCustomerId, customerName: selectedCreditCustomer?.name }
+          : {}),
         tableNumber: orderType === 'sur_place' ? tableNumber : undefined,
         printed: false,
         items: cartItems.map((ci, idx) => ({
@@ -632,8 +664,109 @@ export const CaisseView: React.FC<Props> = ({
 
         {/* Payment Methods & Totals Footer (Fixed / Sticky at bottom) */}
         <div className="shrink-0 bg-zinc-950 border-t border-zinc-800/90 p-2.5 space-y-2">
+          {/* Payment mode: Espèces / Crédit */}
+          <div className="flex gap-1.5">
+            <button
+              type="button"
+              onClick={() => setPayByCredit(false)}
+              className={`flex-1 py-1.5 rounded-lg text-xs font-bold border transition-colors cursor-pointer ${
+                !payByCredit
+                  ? 'bg-emerald-500 text-zinc-950 border-emerald-400'
+                  : 'bg-zinc-900 text-zinc-400 border-zinc-800 hover:text-white'
+              }`}
+            >
+              {isArabic ? 'نقداً' : 'Espèces'}
+            </button>
+            <button
+              type="button"
+              onClick={() => setPayByCredit(true)}
+              className={`flex-1 py-1.5 rounded-lg text-xs font-bold border transition-colors cursor-pointer ${
+                payByCredit
+                  ? 'bg-amber-500 text-zinc-950 border-amber-400'
+                  : 'bg-zinc-900 text-zinc-400 border-zinc-800 hover:text-white'
+              }`}
+            >
+              {isArabic ? 'كريدي' : 'Crédit'}
+            </button>
+            <button
+              type="button"
+              onClick={() => setShowCreditScreen(true)}
+              className="px-2.5 py-1.5 rounded-lg text-xs font-bold bg-zinc-900 text-zinc-300 border border-zinc-800 hover:text-amber-400 cursor-pointer"
+              title={isArabic ? 'ديون الزبائن' : 'Crédits clients'}
+            >
+              <BookUser className="w-4 h-4" />
+            </button>
+          </div>
+
+          {/* Credit customer selector */}
+          {payByCredit && (
+            <div className="p-2 bg-amber-950/30 rounded-xl border border-amber-800/50 text-xs space-y-1.5">
+              <div className="flex gap-1.5">
+                <select
+                  value={creditCustomerId}
+                  onChange={(e) => setCreditCustomerId(e.target.value)}
+                  className="flex-1 min-w-0 bg-zinc-950 border border-zinc-700 rounded-lg px-2 py-1.5 text-xs text-white"
+                >
+                  <option value="">{isArabic ? 'اختر الزبون' : 'Choisir le client'}</option>
+                  {creditCustomers.map((c) => (
+                    <option key={c.id} value={c.id}>
+                      {c.name}
+                      {c.phone ? ` - ${c.phone}` : ''}
+                    </option>
+                  ))}
+                </select>
+                <button
+                  type="button"
+                  onClick={() => setShowNewCustomer((v) => !v)}
+                  className="px-2 rounded-lg bg-zinc-800 hover:bg-zinc-700 text-amber-400 cursor-pointer"
+                  title={isArabic ? 'زبون جديد' : 'Nouveau client'}
+                >
+                  <UserPlus className="w-4 h-4" />
+                </button>
+              </div>
+
+              {showNewCustomer && (
+                <div className="flex gap-1.5">
+                  <input
+                    value={newCustName}
+                    onChange={(e) => setNewCustName(e.target.value)}
+                    placeholder={isArabic ? 'الاسم' : 'Nom'}
+                    className="flex-1 min-w-0 bg-zinc-950 border border-zinc-700 rounded-lg px-2 py-1.5 text-xs text-white placeholder-zinc-500"
+                  />
+                  <input
+                    value={newCustPhone}
+                    onChange={(e) => setNewCustPhone(e.target.value)}
+                    placeholder={isArabic ? 'الهاتف' : 'Tél.'}
+                    inputMode="tel"
+                    className="w-24 bg-zinc-950 border border-zinc-700 rounded-lg px-2 py-1.5 text-xs text-white placeholder-zinc-500"
+                  />
+                  <button
+                    type="button"
+                    onClick={handleAddCreditCustomer}
+                    className="px-2.5 rounded-lg bg-amber-500 hover:bg-amber-400 text-zinc-950 font-bold cursor-pointer"
+                  >
+                    OK
+                  </button>
+                </div>
+              )}
+
+              {selectedCreditCustomer ? (
+                <div className="flex items-center justify-between text-[11px] font-mono text-zinc-300 pt-0.5">
+                  <span>{isArabic ? 'دينه الحالي:' : 'Dette actuelle :'} {creditBalanceBefore} DH</span>
+                  <span className="text-amber-400 font-bold">
+                    → {Math.round((creditBalanceBefore + finalTotal) * 100) / 100} DH
+                  </span>
+                </div>
+              ) : (
+                <div className="text-[10px] text-amber-300/80 text-center">
+                  {isArabic ? 'يجب اختيار الزبون لتسجيل الكريدي' : 'Choisissez un client pour enregistrer le crédit'}
+                </div>
+              )}
+            </div>
+          )}
+
           {/* Cash calculator (Compact & only if especes & items in cart) */}
-          {cartItems.length > 0 && (
+          {cartItems.length > 0 && !payByCredit && (
             <div className="p-2 bg-zinc-900/90 rounded-xl border border-zinc-800/90 text-xs space-y-1.5">
               <div className="flex items-center justify-between gap-1">
                 <span className="text-[11px] text-zinc-400 truncate">{t.amountReceivedLabel}</span>
@@ -707,7 +840,7 @@ export const CaisseView: React.FC<Props> = ({
           <div className="space-y-1.5 pt-0.5">
             <button
               type="button"
-              disabled={cartItems.length === 0 || isSubmitting || isCashInsufficient}
+              disabled={cartItems.length === 0 || isSubmitting || isCashInsufficient || isCreditMissing}
               onClick={() => handleValidateAndPrint(true)}
               className="w-full py-3 px-3 rounded-xl font-extrabold text-zinc-950 bg-emerald-400 hover:bg-emerald-300 disabled:opacity-30 disabled:pointer-events-none transition-all flex items-center justify-center gap-2 shadow-lg shadow-emerald-500/20 active:scale-98 text-sm uppercase tracking-wide cursor-pointer"
             >
@@ -717,7 +850,7 @@ export const CaisseView: React.FC<Props> = ({
 
             <button
               type="button"
-              disabled={cartItems.length === 0 || isSubmitting || isCashInsufficient}
+              disabled={cartItems.length === 0 || isSubmitting || isCashInsufficient || isCreditMissing}
               onClick={() => handleValidateAndPrint(false)}
               className="w-full py-1.5 px-2 rounded-lg text-xs font-semibold text-zinc-400 hover:text-white bg-zinc-900 hover:bg-zinc-850 disabled:opacity-30 disabled:pointer-events-none border border-zinc-800/80 transition-colors flex items-center justify-center gap-1.5 cursor-pointer"
             >
@@ -727,6 +860,16 @@ export const CaisseView: React.FC<Props> = ({
           </div>
         </div>
       </div>
+
+      {showCreditScreen && (
+        <CreditView
+          onClose={() => {
+            setShowCreditScreen(false);
+            setCreditCustomers(credit.getCustomers());
+          }}
+          onChanged={() => setCreditCustomers(credit.getCustomers())}
+        />
+      )}
 
       {/* Reusable Touch NumericKeypad for Cash Tendered */}
       {activeKeypad === 'cash' && (
