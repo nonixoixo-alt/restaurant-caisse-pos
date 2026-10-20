@@ -34,6 +34,8 @@ export interface CartItem {
   quantity: number;
   options: CartItemOption;
   total: number;
+  /** Montant libre ajouté à ce produit (ex: +5 DH). Non multiplié par la quantité. */
+  customSupplement?: number;
 }
 
 export interface OrderItem {
@@ -47,6 +49,8 @@ export interface OrderItem {
   selectedSize?: 'S' | 'G';
   selectedOptions?: string[];
   extras?: string[];
+  /** Montant libre ajouté à ce produit (ex: +5 DH). Non multiplié par la quantité. */
+  customSupplement?: number;
 }
 
 export interface Order {
