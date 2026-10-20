@@ -72,7 +72,7 @@ export const CommandesView: React.FC<Props> = ({
     setSelectedOrder(order);
   };
 
- هconst handleCancelOrder = async (order: Order) => {
+ const handleCancelOrder = async (order: Order) => {
   if (order.status === 'annulee') return;
 
   const confirmed = window.confirm(
