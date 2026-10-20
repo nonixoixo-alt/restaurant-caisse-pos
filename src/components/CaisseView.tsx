@@ -31,6 +31,7 @@ import {
   ShoppingBag,
   UtensilsCrossed,
   Hash,
+  Coins,
 } from 'lucide-react';
 
 interface Props {
@@ -86,6 +87,9 @@ export const CaisseView: React.FC<Props> = ({
 
   // Keypad modal state
   const [activeKeypad, setActiveKeypad] = useState<'cash' | null>(null);
+  // Supplément libre : quel article est en cours d'édition ? (null = pas de keypad supplément ouvert)
+  const [supplementTarget, setSupplementTarget] = useState<string | null>(null);
+  const [supplementValue, setSupplementValue] = useState<string>('');
 
   // Modal & Print states
   const [productForOptions, setProductForOptions] = useState<Product | null>(null);
@@ -117,6 +121,13 @@ export const CaisseView: React.FC<Props> = ({
     }
     return p.categoryId === selectedCategoryId;
   });
+
+  /** Recalcule le total d'une ligne : (unitPrice x quantity) + customSupplement (une seule fois). */
+  const recalcItemTotal = (unitPrice: number, quantity: number, customSupplement?: number): number => {
+    const base = unitPrice * quantity;
+    const supp = Number.isFinite(customSupplement) ? Number(customSupplement) : 0;
+    return Math.round((base + supp) * 100) / 100;
+  };
 
   // Calculate cart financials
   const subtotal = cartItems.reduce((acc, item) => acc + item.total, 0);
@@ -156,7 +167,7 @@ export const CaisseView: React.FC<Props> = ({
         updated[existingIndex] = {
           ...current,
           quantity: newQty,
-          total: newQty * current.unitPrice,
+          total: recalcItemTotal(current.unitPrice, newQty, current.customSupplement),
         };
         return updated;
       } else {
@@ -170,7 +181,8 @@ export const CaisseView: React.FC<Props> = ({
             unitPrice: unitPrice,
             quantity: 1,
             options: options,
-            total: unitPrice,
+            total: recalcItemTotal(unitPrice, 1, 0),
+            customSupplement: 0,
           },
         ];
       }
@@ -187,7 +199,7 @@ export const CaisseView: React.FC<Props> = ({
             return {
               ...item,
               quantity: newQty,
-              total: newQty * item.unitPrice,
+              total: recalcItemTotal(item.unitPrice, newQty, item.customSupplement),
             };
           }
           return item;
@@ -200,12 +212,44 @@ export const CaisseView: React.FC<Props> = ({
     setCartItems((prev) => prev.filter((item) => item.cartItemId !== cartItemId));
   };
 
+  // --- Supplément libre : ouvre le keypad avec la valeur actuelle (0 si rien) ---
+  const openSupplementKeypad = (cartItemId: string) => {
+    const item = cartItems.find((c) => c.cartItemId === cartItemId);
+    const current = Number(item?.customSupplement ?? 0);
+    setSupplementTarget(cartItemId);
+    setSupplementValue(current > 0 ? String(current) : '');
+  };
+
+  const closeSupplementKeypad = () => {
+    setSupplementTarget(null);
+    setSupplementValue('');
+  };
+
+  const validateSupplement = () => {
+    if (!supplementTarget) return;
+    const value = parseFloat(supplementValue) || 0;
+    const safe = Number.isFinite(value) && value > 0 ? Math.round(value * 100) / 100 : 0;
+    setCartItems((prev) =>
+      prev.map((item) => {
+        if (item.cartItemId !== supplementTarget) return item;
+        return {
+          ...item,
+          customSupplement: safe,
+          total: recalcItemTotal(item.unitPrice, item.quantity, safe),
+        };
+      })
+    );
+    closeSupplementKeypad();
+  };
+
   const clearCart = () => {
     setCartItems([]);
     setCashTendered('');
     setPayByCredit(false);
     setCreditCustomerId('');
     setShowNewCustomer(false);
+    setSupplementTarget(null);
+    setSupplementValue('');
   };
 
   const handleAddCreditCustomer = () => {
@@ -258,6 +302,7 @@ export const CaisseView: React.FC<Props> = ({
           total: ci.total,
           selectedSize: ci.options.size,
           extras: ci.options.extras.map((e) => e.name),
+          customSupplement: ci.customSupplement && ci.customSupplement > 0 ? ci.customSupplement : undefined,
         })),
       };
 
@@ -593,63 +638,85 @@ export const CaisseView: React.FC<Props> = ({
 
         {/* Cart Items List: Independently Scrollable Zone */}
         <div className="flex-1 overflow-y-auto min-h-0 p-2 space-y-1.5 custom-scrollbar">
-          {cartItems.map((item) => (
-            <div
-              key={item.cartItemId}
-              className="bg-zinc-950/70 hover:bg-zinc-950 border border-zinc-800/80 rounded-xl p-2 flex items-center justify-between gap-2 shadow-xs transition-colors"
-            >
-              <div className="flex-1 min-w-0">
-                <div className="font-bold text-xs text-white truncate leading-tight">
-                  {item.productName}
-                  {item.options?.size && (
-                    <span className="text-[10px] text-zinc-400 font-normal ml-1">
-                      ({item.options.size})
-                    </span>
-                  )}
-                  {item.options?.extras && item.options.extras.length > 0 && (
-                    <span className="text-[10px] text-zinc-400 font-normal ml-1">
-                      (+{item.options.extras.map((e) => e.name).join(', ')})
-                    </span>
-                  )}
-                </div>
-                <div className="text-[10px] text-zinc-400 font-mono mt-0.5">
-                  {item.unitPrice} DH / u
-                </div>
-              </div>
+          {cartItems.map((item) => {
+            const supp = Number(item.customSupplement ?? 0);
+            return (
+              <div
+                key={item.cartItemId}
+                className="bg-zinc-950/70 hover:bg-zinc-950 border border-zinc-800/80 rounded-xl p-2 flex items-start justify-between gap-2 shadow-xs transition-colors"
+              >
+                <div className="flex-1 min-w-0">
+                  <div className="font-bold text-xs text-white truncate leading-tight">
+                    {item.productName}
+                    {item.options?.size && (
+                      <span className="text-[10px] text-zinc-400 font-normal ml-1">
+                        ({item.options.size})
+                      </span>
+                    )}
+                    {item.options?.extras && item.options.extras.length > 0 && (
+                      <span className="text-[10px] text-zinc-400 font-normal ml-1">
+                        (+{item.options.extras.map((e) => e.name).join(', ')})
+                      </span>
+                    )}
+                  </div>
+                  <div className="text-[10px] text-zinc-400 font-mono mt-0.5">
+                    {item.unitPrice} DH / u
+                  </div>
 
-              <div className="flex items-center gap-1 bg-zinc-900 p-0.5 rounded-lg border border-zinc-800 shrink-0">
-                <button
-                  type="button"
-                  onClick={() => updateQuantity(item.cartItemId, -1)}
-                  className="w-5 h-5 rounded flex items-center justify-center bg-zinc-800 text-zinc-300 hover:text-white hover:bg-zinc-700 active:scale-95 cursor-pointer"
-                >
-                  <Minus className="w-2.5 h-2.5" />
-                </button>
-                <span className="w-5 text-center font-bold text-xs text-white font-mono">
-                  {item.quantity}
-                </span>
-                <button
-                  type="button"
-                  onClick={() => updateQuantity(item.cartItemId, 1)}
-                  className="w-5 h-5 rounded flex items-center justify-center bg-zinc-800 text-zinc-300 hover:text-white hover:bg-zinc-700 active:scale-95 cursor-pointer"
-                >
-                  <Plus className="w-2.5 h-2.5" />
-                </button>
-              </div>
-
-              <div className="text-right shrink-0 min-w-[55px]">
-                <div className="font-bold text-xs text-emerald-400 font-display">
-                  {item.total} DH
+                  {/* Supplément libre : bouton d'édition */}
+                  <div className="flex items-center gap-1 mt-1">
+                    <button
+                      type="button"
+                      onClick={() => openSupplementKeypad(item.cartItemId)}
+                      className={`text-[10px] font-bold px-1.5 py-0.5 rounded-md border cursor-pointer transition-colors ${
+                        supp > 0
+                          ? 'bg-amber-500/20 text-amber-300 border-amber-500/60 hover:bg-amber-500/30'
+                          : 'bg-zinc-900 text-zinc-400 border-zinc-700/80 hover:text-amber-300 hover:border-amber-500/40'
+                      }`}
+                      title={isArabic ? 'إضافة مبلغ حر' : 'Ajouter un supplément libre'}
+                    >
+                      <Coins className="w-2.5 h-2.5 inline mr-0.5" />
+                      {supp > 0 ? `+ Supplément ${supp.toFixed(2)} DH` : (isArabic ? '+ إضافة' : '+ Supplément')}
+                    </button>
+                  </div>
                 </div>
-                <button
-                  onClick={() => removeCartItem(item.cartItemId)}
-                  className="text-[10px] text-zinc-500 hover:text-rose-400 cursor-pointer"
-                >
-                  {isArabic ? 'حذف' : 'Suppr.'}
-                </button>
+
+                <div className="flex flex-col items-end gap-1 shrink-0">
+                  <div className="flex items-center gap-1 bg-zinc-900 p-0.5 rounded-lg border border-zinc-800">
+                    <button
+                      type="button"
+                      onClick={() => updateQuantity(item.cartItemId, -1)}
+                      className="w-5 h-5 rounded flex items-center justify-center bg-zinc-800 text-zinc-300 hover:text-white hover:bg-zinc-700 active:scale-95 cursor-pointer"
+                    >
+                      <Minus className="w-2.5 h-2.5" />
+                    </button>
+                    <span className="w-5 text-center font-bold text-xs text-white font-mono">
+                      {item.quantity}
+                    </span>
+                    <button
+                      type="button"
+                      onClick={() => updateQuantity(item.cartItemId, 1)}
+                      className="w-5 h-5 rounded flex items-center justify-center bg-zinc-800 text-zinc-300 hover:text-white hover:bg-zinc-700 active:scale-95 cursor-pointer"
+                    >
+                      <Plus className="w-2.5 h-2.5" />
+                    </button>
+                  </div>
+
+                  <div className="text-right min-w-[55px]">
+                    <div className="font-bold text-xs text-emerald-400 font-display">
+                      {item.total.toFixed(2)} DH
+                    </div>
+                    <button
+                      onClick={() => removeCartItem(item.cartItemId)}
+                      className="text-[10px] text-zinc-500 hover:text-rose-400 cursor-pointer"
+                    >
+                      {isArabic ? 'حذف' : 'Suppr.'}
+                    </button>
+                  </div>
+                </div>
               </div>
-            </div>
-          ))}
+            );
+          })}
 
           {cartItems.length === 0 && (
             <div className="h-full min-h-[120px] flex flex-col items-center justify-center text-zinc-500 text-xs p-4 text-center">
@@ -821,7 +888,7 @@ export const CaisseView: React.FC<Props> = ({
           <div className="pt-1.5 border-t border-zinc-800/80 text-xs space-y-0.5">
             {orderType === 'livraison' && (
               <div className="flex justify-between text-zinc-400 text-[11px] font-mono">
-                <span>{t.subtotalArticles}: {subtotal} DH</span>
+                <span>{t.subtotalArticles}: {subtotal.toFixed(2)} DH</span>
                 <span>{t.deliveryFeeLabel}: {deliveryFee} DH</span>
               </div>
             )}
@@ -829,7 +896,7 @@ export const CaisseView: React.FC<Props> = ({
               <span className="text-xs uppercase tracking-wider font-semibold text-zinc-300">{t.totalToPay}</span>
               <div className="flex items-baseline gap-1">
                 <span className="text-2xl font-black text-emerald-400 font-display">
-                  {finalTotal}
+                  {finalTotal.toFixed(2)}
                 </span>
                 <span className="text-xs font-bold text-emerald-500">DH</span>
               </div>
@@ -881,6 +948,19 @@ export const CaisseView: React.FC<Props> = ({
           onValueChange={(val) => setCashTendered(val)}
           onValidate={() => setActiveKeypad(null)}
           onClose={() => setActiveKeypad(null)}
+          isArabic={isArabic}
+        />
+      )}
+
+      {/* NumericKeypad pour le supplément libre d'un article */}
+      {supplementTarget && (
+        <NumericKeypad
+          title={isArabic ? 'إضافة مبلغ حر' : 'Supplément libre'}
+          unit="DH"
+          value={supplementValue}
+          onValueChange={(val) => setSupplementValue(val)}
+          onValidate={validateSupplement}
+          onClose={closeSupplementKeypad}
           isArabic={isArabic}
         />
       )}
