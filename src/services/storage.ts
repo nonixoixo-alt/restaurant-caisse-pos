@@ -165,7 +165,8 @@ class StorageService {
   }
 
   public getDailyReport(businessDate: string): DailyReport {
-    const orders = this.getOrdersByDate(businessDate);
+    const orders = this.getOrdersByDate(businessDate)
+  .filter((order) => order.status !== 'annulee');
     const report: DailyReport = {
       businessDate,
       livraison: { count: 0, subtotal: 0, deliveryFees: 0, total: 0 },
