@@ -72,47 +72,50 @@ export const CommandesView: React.FC<Props> = ({
     setSelectedOrder(order);
   };
 
-  const handleCancelOrder = async (order: Order) => {
-    if (order.status === 'annulee') return;
+ هconst handleCancelOrder = async (order: Order) => {
+  if (order.status === 'annulee') return;
 
-    const confirmed = window.confirm(
-      isArabic
-        ? `واش متأكد بغيتي تلغي الطلب ${order.orderNumber}؟`
-        : `Confirmer l'annulation de la commande ${order.orderNumber} ?`
-    );
+  const confirmed = window.confirm(
+    isArabic
+      ? `واش متأكد بغيتي تلغي الطلب ${order.orderNumber}؟`
+      : `Confirmer l'annulation de la commande ${order.orderNumber} ?`
+  );
 
-    if (!confirmed) return;
+  if (!confirmed) return;
+
+  try {
+    await storage.updateOrderStatus(order.id, 'annulee');
+
+    const cancelledOrder: Order = {
+      ...order,
+      status: 'annulee',
+    };
+
+    onRefresh();
+    setSelectedOrder(cancelledOrder);
+
+    const isLandscape =
+      cancelledOrder.orderType === 'livraison' &&
+      printerSettings.landscapeLivraison;
 
     try {
-      storage.updateOrderStatus(order.id, 'annulee');
-
-      const cancelledOrder: Order = {
-        ...order,
-        status: 'annulee',
-      };
-
-      onRefresh();
-
-      const isLandscape =
-        cancelledOrder.orderType === 'livraison' &&
-        printerSettings.landscapeLivraison;
-
       await ThermalPrinterService.printOrder(cancelledOrder, {
         forceLandscape: isLandscape,
       });
-
-      setSelectedOrder(cancelledOrder);
-    } catch (error) {
-      console.error("Erreur lors de l'annulation de la commande :", error);
-
-      window.alert(
-        isArabic
-          ? 'وقع خطأ أثناء إلغاء الطلب. تحقق من الحالة ديالو.'
-          : "Une erreur est survenue lors de l'annulation de la commande."
-      );
+    } catch (printError) {
+      console.error('Erreur impression annulation :', printError);
     }
-  };
+  } catch (error) {
+    console.error("Erreur lors de l'annulation :", error);
 
+    window.alert(
+      isArabic
+        ? 'وقع خطأ أثناء إلغاء الطلب. تحقق من الحالة ديالو.'
+        : "Une erreur est survenue lors de l'annulation de la commande."
+    );
+  }
+};
+  
   const getOrderTypeBadge = (
     type: OrderType,
     tableNum?: string
