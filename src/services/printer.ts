@@ -80,12 +80,12 @@ export class ThermalPrinterService {
   private static ascii(value: unknown): string {
     return String(value ?? '')
       .normalize('NFD')
-      .replace(/[\u0300-\u036f]/g, '')
+      .replace(/[\\u0300-\\u036f]/g, '')
       .replace(/×/g, 'x')
       .replace(/[’‘]/g, "'")
       .replace(/[“”]/g, '"')
       .replace(/[œŒ]/g, 'oe')
-      .replace(/\s+/g, ' ')
+      .replace(/\\s+/g, ' ')
       .trim();
   }
 
@@ -198,10 +198,11 @@ export class ThermalPrinterService {
     const { dateStr, timeStr } = this.formatDateTime(order.createdAt);
     const c = this.getCols(settings);
     const sep = '-'.repeat(c);
+    const isCancelled = order.status === 'annulee';
 
     const centered = (value: string): string[] => this.wrap(value, c).map((l) => this.center(l, c));
     // "Table 1" -> "1"  (so the title shows "TABLE 1" and never "TABLE Table 1")
-    const tableNo = String(order.tableNumber ?? '').replace(/^table\s*/i, '').trim();
+    const tableNo = String(order.tableNumber ?? '').replace(/^table\\s*/i, '').trim();
 
     const typeLabel = order.orderType === 'livraison'
       ? 'LIVRAISON'
@@ -210,13 +211,13 @@ export class ThermalPrinterService {
         : 'A EMPORTER';
 
     // Comparison key: no accents, no case, no spaces/punctuation
-    const key = (value: unknown): string => this.ascii(value).toLowerCase().replace(/[\s\-+.,:;'"()]/g, '');
+    const key = (value: unknown): string => this.ascii(value).toLowerCase().replace(/[\\s\\-+.,:;'"()]/g, '');
 
     // "Supplément Frites" -> "Frites"  /  "+ Supplément Frites" inside a name -> "+ Frites"
     const cleanDetail = (value: string): string =>
-      this.ascii(value).replace(/^supplements?\s+(de\s+|d')?/i, '');
+      this.ascii(value).replace(/^supplements?\\s+(de\\s+|d')?/i, '');
     const nameOf = (item: Order['items'][number]): string =>
-      this.ascii(item.productName).replace(/\+\s*supplements?\s+(de\s+|d')?/gi, '+ ').toUpperCase();
+      this.ascii(item.productName).replace(/\\+\\s*supplements?\\s+(de\\s+|d')?/gi, '+ ').toUpperCase();
 
     // Each detail is printed once: duplicates (e.g. "Frites" stored twice) and details
     // already written inside the product name are removed.
@@ -246,6 +247,12 @@ export class ThermalPrinterService {
     if (settings.restaurantAddress) receipt.push(...centered(settings.restaurantAddress));
     if (settings.restaurantPhone) receipt.push(...centered(`Tel. : ${settings.restaurantPhone}`));
 
+    // Added only for cancelled orders; normal receipt layout remains unchanged.
+    if (isCancelled) {
+      receipt.push(sep);
+      receipt.push(...centered('*** ANNULE ***'));
+    }
+
     receipt.push(sep);
     receipt.push(this.lr('Commande :', String(order.orderNumber), c));
     receipt.push(sep);
@@ -274,9 +281,8 @@ export class ThermalPrinterService {
 
     const slips: TextRow[][] = [receipt];
 
-    // ============================= KITCHEN TICKET =============================
-    // Same design as the reference ticket: title, products, cashier + date. Nothing else.
-    if ((settings.copies ?? 1) >= 2) {
+    // Cancelled orders print only the customer cancellation receipt, never a kitchen ticket.
+    if (!isCancelled && (settings.copies ?? 1) >= 2) {
       const tall = (value: string, indent = ''): { big: string; size: number }[] =>
         this.wrap(value, c, indent).map((l) => ({ big: l, size: KITCHEN_TEXT_SIZE }));
 
@@ -428,7 +434,7 @@ export class ThermalPrinterService {
             <div style="font-size: 11px; text-transform: uppercase; font-weight: bold; border-bottom: 1px solid #000; margin-bottom: 6px; padding-bottom: 2px;">
               DESTINATION LIVRAISON
             </div>
-            
+
             <div style="font-size: 12px; margin-bottom: 6px;">
               <strong>TÉLÉPHONE:</strong> 
               <div style="font-size: 15px; font-weight: 900; background: #eee; padding: 2px 6px; margin-top: 2px; border: 1px solid #ccc; font-family: monospace;">
