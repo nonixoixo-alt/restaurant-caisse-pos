@@ -80,12 +80,12 @@ export class ThermalPrinterService {
   private static ascii(value: unknown): string {
     return String(value ?? '')
       .normalize('NFD')
-      .replace(/[\\u0300-\\u036f]/g, '')
+      .replace(/[\u0300-\u036f]/g, '')
       .replace(/×/g, 'x')
       .replace(/[’‘]/g, "'")
       .replace(/[“”]/g, '"')
       .replace(/[œŒ]/g, 'oe')
-      .replace(/\\s+/g, ' ')
+      .replace(/\s+/g, ' ')
       .trim();
   }
 
@@ -172,8 +172,11 @@ export class ThermalPrinterService {
   @page { margin: 0; size: auto; }
   html, body { margin: 0; padding: 0; background: #fff; color: #000; }
   body { font-family: "Courier New", Courier, monospace; font-weight: 700; font-size: ${fontSize}px; line-height: 1.2; -webkit-print-color-adjust: exact; print-color-adjust: exact; }
-  .ticket { width: ${cols}ch; margin: 0 auto; padding: 2mm 0 6mm; }
-  .l { white-space: pre; }
+  /* FIX: width 100% + max-width en ch évite le débordement horizontal
+     qui coupait le "C" de "Commande" dans l'aperçu (le ticket ne peut
+     plus être plus large que son conteneur). */
+  .ticket { width: 100%; max-width: ${cols}ch; margin: 0 auto; padding: 2mm 0 6mm; box-sizing: border-box; }
+  .l { white-space: pre-wrap; word-break: normal; }
   .big { font-size: ${fontSize * (BIG_TEXT_SIZE & 0x10 ? 2 : 1)}px; line-height: 1.1; }
 </style>
 </head>
@@ -202,7 +205,7 @@ export class ThermalPrinterService {
 
     const centered = (value: string): string[] => this.wrap(value, c).map((l) => this.center(l, c));
     // "Table 1" -> "1"  (so the title shows "TABLE 1" and never "TABLE Table 1")
-    const tableNo = String(order.tableNumber ?? '').replace(/^table\\s*/i, '').trim();
+    const tableNo = String(order.tableNumber ?? '').replace(/^table\s*/i, '').trim();
 
     const typeLabel = order.orderType === 'livraison'
       ? 'LIVRAISON'
@@ -212,13 +215,13 @@ export class ThermalPrinterService {
 
     // Comparison key: no accents, no case, no spaces/punctuation
     const key = (value: unknown): string =>
-  this.ascii(value).toLowerCase().replace(/[-\s+.,:;'"()]/g, '');
+      this.ascii(value).toLowerCase().replace(/[\s\-+.,:;'"()]/g, '');
 
     // "Supplément Frites" -> "Frites"  /  "+ Supplément Frites" inside a name -> "+ Frites"
     const cleanDetail = (value: string): string =>
-      this.ascii(value).replace(/^supplements?\\s+(de\\s+|d')?/i, '');
+      this.ascii(value).replace(/^supplements?\s+(de\s+|d')?/i, '');
     const nameOf = (item: Order['items'][number]): string =>
-      this.ascii(item.productName).replace(/\\+\\s*supplements?\\s+(de\\s+|d')?/gi, '+ ').toUpperCase();
+      this.ascii(item.productName).replace(/\+\s*supplements?\s+(de\s+|d')?/gi, '+ ').toUpperCase();
 
     // Each detail is printed once: duplicates (e.g. "Frites" stored twice) and details
     // already written inside the product name are removed.
@@ -236,6 +239,12 @@ export class ThermalPrinterService {
         seen.add(k);
         return true;
       });
+    };
+
+    /** +5.00 DH sur un article -> ligne dédiée dans le ticket client et cuisine. */
+    const supplementLine = (item: Order['items'][number]): number => {
+      const val = Number(item.customSupplement ?? 0);
+      return Number.isFinite(val) && val > 0 ? Math.round(val * 100) / 100 : 0;
     };
 
     const footer = settings.ticketFooterMessage || 'Merci pour votre commande !';
@@ -261,9 +270,19 @@ export class ThermalPrinterService {
     order.items.forEach((item, index) => {
       receipt.push(...this.wrap(nameOf(item), c));
       itemDetails(item).forEach((detail) => receipt.push(...this.wrap(`+ ${detail}`, c, '  ')));
+
+      // Ligne "prix" = unitPrice x quantity SANS le supplément
+      const baseLineTotal = Math.round(item.unitPrice * item.quantity * 100) / 100;
       receipt.push(
-        this.lr(`  ${item.quantity} x ${this.money(item.unitPrice)}`, `${this.money(item.total)} DH`, c)
+        this.lr(`  ${item.quantity} x ${this.money(item.unitPrice)}`, `${this.money(baseLineTotal)} DH`, c)
       );
+
+      // Ligne supplément libre (séparée, comme demandé)
+      const supp = supplementLine(item);
+      if (supp > 0) {
+        receipt.push(this.lr('  + Supplement', `${this.money(supp)} DH`, c));
+      }
+
       if (index < order.items.length - 1) receipt.push('');
     });
 
@@ -295,6 +314,11 @@ export class ThermalPrinterService {
       order.items.forEach((item) => {
         kitchen.push(...tall(`${item.quantity} ${nameOf(item)}`));
         itemDetails(item).forEach((detail) => kitchen.push(...tall(`+ ${String(detail).toUpperCase()}`, '  ')));
+
+        const supp = supplementLine(item);
+        if (supp > 0) {
+          kitchen.push(...tall(`+ SUPPLEMENT ${this.money(supp)} DH`, '  '));
+        }
       });
 
       kitchen.push(sep);
@@ -400,14 +424,22 @@ export class ThermalPrinterService {
       order.paymentMethod === 'especes' ? 'Espèces' : order.paymentMethod === 'carte' ? 'Carte Bancaire' : 'Virement';
 
     const itemsSummary = order.items
-      .map(
-        (it) => `
-        <div style="display: flex; justify-content: space-between; border-bottom: 1px dotted #ccc; padding: 2px 0;">
-          <span style="font-weight: 600;">${it.productName} × ${it.quantity}</span>
-          <span>${it.total} DH</span>
+      .map((it) => {
+        const supp = Number(it.customSupplement ?? 0);
+        const suppHtml =
+          supp > 0
+            ? `<div style="font-size: 9px; color: #333; padding-left: 6px;">+ Supplement ${supp.toFixed(2)} DH</div>`
+            : '';
+        return `
+        <div style="border-bottom: 1px dotted #ccc; padding: 2px 0;">
+          <div style="display: flex; justify-content: space-between;">
+            <span style="font-weight: 600;">${it.productName} × ${it.quantity}</span>
+            <span>${it.total} DH</span>
+          </div>
+          ${suppHtml}
         </div>
-      `
-      )
+      `;
+      })
       .join('');
 
     const targetLocation = order.deliveryLocation || order.deliveryAddress || 'Non spécifié';
