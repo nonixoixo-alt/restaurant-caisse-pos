@@ -211,7 +211,8 @@ export class ThermalPrinterService {
         : 'A EMPORTER';
 
     // Comparison key: no accents, no case, no spaces/punctuation
-    const key = (value: unknown): string => this.ascii(value).toLowerCase().replace(/[\\s\\-+.,:;'"()]/g, '');
+    const key = (value: unknown): string =>
+  this.ascii(value).toLowerCase().replace(/[-\s+.,:;'"()]/g, '');
 
     // "Supplément Frites" -> "Frites"  /  "+ Supplément Frites" inside a name -> "+ Frites"
     const cleanDetail = (value: string): string =>
