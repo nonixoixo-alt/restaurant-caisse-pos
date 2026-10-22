@@ -92,9 +92,26 @@ export const RapportView: React.FC<Props> = ({ printerSettings, activeBusinessDa
                     <ChevronLeft className="w-4 h-4" />
                   </button>
                 )}
-                <span className="text-xs font-mono bg-zinc-800 text-emerald-400 px-2 py-0.5 rounded-full border border-zinc-700">
-                  {viewDate}
-                </span>
+                <input
+                  type="date"
+                  value={viewDate}
+                  max={activeBusinessDate}
+                  onChange={(e) => {
+                    const v = e.target.value; // YYYY-MM-DD أو فارغ
+                    if (/^\d{4}-\d{2}-\d{2}$/.test(v) && v <= activeBusinessDate) setViewDate(v);
+                  }}
+                  className="text-xs font-mono bg-zinc-800 text-emerald-400 px-2 py-0.5 rounded-lg border border-zinc-700 cursor-pointer"
+                  aria-label={isArabic ? 'اختيار تاريخ' : 'Choisir une date'}
+                />
+                {viewDate !== activeBusinessDate && (
+                  <button
+                    type="button"
+                    onClick={() => setViewDate(activeBusinessDate)}
+                    className="text-[11px] font-bold px-2 py-0.5 rounded-lg bg-emerald-500/10 border border-emerald-500/30 text-emerald-400 hover:bg-emerald-500/20"
+                  >
+                    {isArabic ? 'اليوم الحالي' : 'Jour en cours'}
+                  </button>
+                )}
                 {(
                   <button
                     type="button"
