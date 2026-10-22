@@ -1,28 +1,36 @@
-import { Order, PrinterSettings, DailyReport, ProductCustomization } from '../types/pos';
+import {
+  Order,
+  PrinterSettings,
+  DailyReport,
+  ProductCustomization,
+  DailyProductQuantity,
+} from '../types/pos';
 import { PRODUCTS, Product, ProductExtraOption } from '../data/products';
 import { I18nService, AppLanguage } from './i18n';
-import { getBusinessDateString, closeBusinessDay, getClosedDays, ClosedDay } from './businessDate';
+import {
+  getBusinessDateString,
+  closeBusinessDay,
+  getClosedDays,
+  ClosedDay,
+} from './businessDate';
 
-// Use clean v2 keys ensuring 0 seed / fake orders on launch
+// Storage keys
 const STORAGE_ORDERS_KEY = 'restaurant_pos_live_orders_v2';
 const STORAGE_PRINTER_KEY = 'restaurant_pos_printer_v2';
 const STORAGE_CURRENT_DATE_KEY = 'restaurant_pos_current_date_v2';
 const STORAGE_CUSTOM_PRODUCTS_KEY = 'restaurant_pos_custom_products_v2';
 const STORAGE_TABLES_KEY = 'restaurant_pos_tables_v2';
 const STORAGE_BRAND_KEY = 'restaurant_pos_brand_v2';
+const STORAGE_DAILY_EXTRA_AMOUNTS_KEY =
+  'restaurant_pos_daily_extra_amounts_v1';
 
-/** Kept exported because other files may import it. The day no longer changes with the clock. */
+/** The working day does not change with the clock. */
 export const BUSINESS_DAY_START_HOUR = 5;
 
-/**
- * The current working day. It stays fixed until the owner presses
- * "Clôturer la journée" (see businessDate.ts).
- */
 export function getBusinessDateNow(now: Date = new Date()): string {
   return getBusinessDateString(now);
 }
 
-/** "Today" for the whole app = the current working day. */
 export function getTodayDateString(): string {
   return getBusinessDateNow();
 }
@@ -42,7 +50,10 @@ export const DEFAULT_PRINTER_SETTINGS: PrinterSettings = {
   printerConnected: true,
 };
 
-export const DEFAULT_TABLES: string[] = Array.from({ length: 16 }, (_, i) => `Table ${i + 1}`);
+export const DEFAULT_TABLES: string[] = Array.from(
+  { length: 16 },
+  (_, i) => `Table ${i + 1}`
+);
 
 class StorageService {
   private memoryOrders: Order[] = [];
@@ -54,35 +65,41 @@ class StorageService {
 
   private init() {
     if (typeof window === 'undefined') return;
+
     try {
-      // Clear legacy demo keys if they exist from prior versions
+      // Clear legacy demo keys if they exist.
       if (localStorage.getItem('restaurant_pos_orders_v1')) {
         localStorage.removeItem('restaurant_pos_orders_v1');
       }
 
-      // The working day is now automatic: remove the old manually stored date
+      // Remove the old manually stored business date.
       if (localStorage.getItem(STORAGE_CURRENT_DATE_KEY)) {
         localStorage.removeItem(STORAGE_CURRENT_DATE_KEY);
       }
 
       const raw = localStorage.getItem(STORAGE_ORDERS_KEY);
+
       if (raw) {
         this.memoryOrders = JSON.parse(raw);
       } else {
-        // Completely FRESH start: ZERO seed orders, 0 sales, 0 fake history
         this.memoryOrders = [];
         this.persist();
       }
     } catch {
       this.memoryOrders = [];
     }
+
     this.isLoaded = true;
   }
 
   private persist() {
     if (typeof window === 'undefined') return;
+
     try {
-      localStorage.setItem(STORAGE_ORDERS_KEY, JSON.stringify(this.memoryOrders));
+      localStorage.setItem(
+        STORAGE_ORDERS_KEY,
+        JSON.stringify(this.memoryOrders)
+      );
     } catch (err) {
       console.error('Failed to persist orders to localStorage', err);
     }
@@ -105,27 +122,40 @@ class StorageService {
 
   public async saveOrder(order: Order): Promise<void> {
     if (!this.isLoaded) this.init();
+
     const index = this.memoryOrders.findIndex((o) => o.id === order.id);
+
     if (index >= 0) {
       this.memoryOrders[index] = order;
     } else {
       this.memoryOrders.unshift(order);
     }
+
     this.persist();
   }
 
-  public async updateOrderStatus(id: string, status: Order['status']): Promise<void> {
+  public async updateOrderStatus(
+    id: string,
+    status: Order['status']
+  ): Promise<void> {
     if (!this.isLoaded) this.init();
+
     const target = this.memoryOrders.find((o) => o.id === id);
+
     if (target) {
       target.status = status;
       this.persist();
     }
   }
 
-  public async markOrderPrinted(id: string, printed = true): Promise<void> {
+  public async markOrderPrinted(
+    id: string,
+    printed = true
+  ): Promise<void> {
     if (!this.isLoaded) this.init();
+
     const target = this.memoryOrders.find((o) => o.id === id);
+
     if (target) {
       target.printed = printed;
       this.persist();
@@ -134,48 +164,164 @@ class StorageService {
 
   public clearAllOrders(): void {
     if (!this.isLoaded) this.init();
+
     this.memoryOrders = [];
     this.persist();
   }
 
-  public getNextOrderSequence(businessDate: string): { orderNumber: string; seq: number } {
+  public getNextOrderSequence(
+    businessDate: string
+  ): { orderNumber: string; seq: number } {
     if (!this.isLoaded) this.init();
-    const dayOrders = this.memoryOrders.filter((o) => o.businessDate === businessDate);
-    const maxSeq = dayOrders.reduce((max, o) => Math.max(max, o.orderNumberSeq || 0), 0);
+
+    const dayOrders = this.memoryOrders.filter(
+      (o) => o.businessDate === businessDate
+    );
+
+    const maxSeq = dayOrders.reduce(
+      (max, o) => Math.max(max, o.orderNumberSeq || 0),
+      0
+    );
+
     const nextSeq = maxSeq + 1;
     const orderNumber = `#${String(nextSeq).padStart(3, '0')}`;
+
     return { orderNumber, seq: nextSeq };
   }
 
   public getAvailableBusinessDates(): string[] {
     if (!this.isLoaded) this.init();
+
     const dates = new Set<string>();
-    // Collect all real dates from actual orders
+
     this.memoryOrders.forEach((o) => {
       if (o.businessDate) dates.add(o.businessDate);
     });
+
     return Array.from(dates).sort((a, b) => b.localeCompare(a));
   }
 
+  // ================= DAILY EXTRA AMOUNT =================
+
+  /**
+   * Returns the extra amount saved for a particular business date.
+   * This amount is independent of orders and payment methods.
+   */
+  public getDailyExtraAmount(businessDate: string): number {
+    if (typeof window === 'undefined') return 0;
+
+    try {
+      const raw = localStorage.getItem(
+        STORAGE_DAILY_EXTRA_AMOUNTS_KEY
+      );
+
+      if (!raw) return 0;
+
+      const amounts = JSON.parse(raw);
+      const amount = Number(amounts?.[businessDate] ?? 0);
+
+      return Number.isFinite(amount) && amount >= 0 ? amount : 0;
+    } catch {
+      return 0;
+    }
+  }
+
+  /**
+   * Saves an extra amount for one business date without affecting orders.
+   */
+  public saveDailyExtraAmount(
+    businessDate: string,
+    amount: number
+  ): boolean {
+    if (typeof window === 'undefined') return false;
+    if (!businessDate || !Number.isFinite(amount) || amount < 0) {
+      return false;
+    }
+
+    try {
+      const raw = localStorage.getItem(
+        STORAGE_DAILY_EXTRA_AMOUNTS_KEY
+      );
+
+      let amounts: Record<string, number> = {};
+
+      if (raw) {
+        const parsed: unknown = JSON.parse(raw);
+
+        if (
+          parsed !== null &&
+          typeof parsed === 'object' &&
+          !Array.isArray(parsed)
+        ) {
+          amounts = parsed as Record<string, number>;
+        }
+      }
+
+      amounts[businessDate] = Math.round(amount * 100) / 100;
+
+      localStorage.setItem(
+        STORAGE_DAILY_EXTRA_AMOUNTS_KEY,
+        JSON.stringify(amounts)
+      );
+
+      return true;
+    } catch (err) {
+      console.error('Failed to save daily extra amount', err);
+      return false;
+    }
+  }
+
+  // ================= DAILY REPORT =================
+
   public getDailyReport(businessDate: string): DailyReport {
-    const orders = this.getOrdersByDate(businessDate)
-  .filter((order) => order.status !== 'annulee');
+    const orders = this.getOrdersByDate(businessDate).filter(
+      (order) => order.status !== 'annulee'
+    );
+
+    const productMap = new Map<string, DailyProductQuantity>();
+
     const report: DailyReport = {
       businessDate,
-      livraison: { count: 0, subtotal: 0, deliveryFees: 0, total: 0 },
-      aEmporter: { count: 0, total: 0 },
-      surPlace: { count: 0, total: 0 },
+      livraison: {
+        count: 0,
+        subtotal: 0,
+        deliveryFees: 0,
+        total: 0,
+      },
+      aEmporter: {
+        count: 0,
+        total: 0,
+      },
+      surPlace: {
+        count: 0,
+        total: 0,
+      },
       totalGeneral: 0,
-      paymentBreakdown: { especes: 0, carte: 0, virement: 0, credit: 0 },
+      paymentBreakdown: {
+        especes: 0,
+        carte: 0,
+        virement: 0,
+        credit: 0,
+      },
       ordersCount: orders.length,
+      extraAmount: this.getDailyExtraAmount(businessDate),
+      productQuantities: [],
     };
 
     orders.forEach((o) => {
-      if (o.paymentMethod === 'especes') report.paymentBreakdown.especes += o.total;
-      else if (o.paymentMethod === 'carte') report.paymentBreakdown.carte += o.total;
-      else if (o.paymentMethod === 'virement') report.paymentBreakdown.virement += o.total;
-      else if (o.paymentMethod === 'credit') report.paymentBreakdown.credit = (report.paymentBreakdown.credit || 0) + o.total;
+      // Payment breakdown contains order sales only.
+      if (o.paymentMethod === 'especes') {
+        report.paymentBreakdown.especes += o.total;
+      } else if (o.paymentMethod === 'carte') {
+        report.paymentBreakdown.carte += o.total;
+      } else if (o.paymentMethod === 'virement') {
+        report.paymentBreakdown.virement += o.total;
+      } else if (o.paymentMethod === 'credit') {
+        report.paymentBreakdown.credit =
+          (report.paymentBreakdown.credit || 0) + o.total;
+      }
 
+      // Order sales total, before adding the separate extra amount.
       report.totalGeneral += o.total;
 
       if (o.orderType === 'livraison') {
@@ -190,20 +336,61 @@ class StorageService {
         report.surPlace.count += 1;
         report.surPlace.total += o.total;
       }
+
+      // Aggregate quantities by product and order type.
+      (o.items || []).forEach((item) => {
+        const productId = item.productId || '';
+        const productName = item.productName || 'Produit sans nom';
+        const productKey = productId || productName;
+
+        let product = productMap.get(productKey);
+
+        if (!product) {
+          product = {
+            productId: productId || productName,
+            productName,
+            livraison: 0,
+            aEmporter: 0,
+            surPlace: 0,
+          };
+
+          productMap.set(productKey, product);
+        }
+
+        const quantity = Number(item.quantity) || 0;
+
+        if (o.orderType === 'livraison') {
+          product.livraison += quantity;
+        } else if (o.orderType === 'a_emporter') {
+          product.aEmporter += quantity;
+        } else if (o.orderType === 'sur_place') {
+          product.surPlace += quantity;
+        }
+      });
     });
+
+    // Keep the extra amount separate from order/payment statistics.
+    report.totalGeneral += report.extraAmount || 0;
+
+    report.productQuantities = Array.from(productMap.values()).sort(
+      (a, b) => a.productName.localeCompare(b.productName, 'fr')
+    );
 
     return report;
   }
 
-  // ================= CLOSE DAY (CLÔTURE) =================
+  // ================= CLOSE DAY =================
+
   /**
-   * Closes the open working day: saves a snapshot of its report in the archive
-   * and starts the next day. No order is deleted.
+   * Closes the current working day and archives its report.
+   * Orders are not deleted.
    */
   public closeDay(): { closedDate: string; nextDate: string } {
     if (!this.isLoaded) this.init();
+
     const openDate = getBusinessDateNow();
     const report = this.getDailyReport(openDate);
+
     return closeBusinessDay({
       ordersCount: report.ordersCount,
       totalGeneral: report.totalGeneral,
@@ -215,36 +402,54 @@ class StorageService {
     return getClosedDays();
   }
 
-  /** Full backup (JSON text) of everything the app stores on this computer. */
+  /** Full JSON backup of everything stored by the app on this computer. */
   public exportBackupJson(): string {
     const data: Record<string, string | null> = {};
+
     if (typeof window !== 'undefined') {
       for (let i = 0; i < localStorage.length; i++) {
         const key = localStorage.key(i);
-        if (key && key.startsWith('restaurant_pos_')) data[key] = localStorage.getItem(key);
+
+        if (key && key.startsWith('restaurant_pos_')) {
+          data[key] = localStorage.getItem(key);
+        }
       }
     }
-    return JSON.stringify({ exportedAt: new Date().toISOString(), data }, null, 2);
+
+    return JSON.stringify(
+      {
+        exportedAt: new Date().toISOString(),
+        data,
+      },
+      null,
+      2
+    );
   }
 
   // ================= BRAND / COMMERCE NAME =================
+
   public getBrandName(): string {
     if (typeof window === 'undefined') return DEFAULT_BRAND_NAME;
-    return localStorage.getItem(STORAGE_BRAND_KEY) || DEFAULT_BRAND_NAME;
+
+    return (
+      localStorage.getItem(STORAGE_BRAND_KEY) || DEFAULT_BRAND_NAME
+    );
   }
 
   public saveBrandName(brandName: string): void {
     if (typeof window === 'undefined') return;
+
     const clean = brandName.trim() || DEFAULT_BRAND_NAME;
+
     localStorage.setItem(STORAGE_BRAND_KEY, clean);
 
-    // Sync with printer settings
     const settings = this.getPrinterSettings();
     settings.restaurantName = clean;
     this.savePrinterSettings(settings);
   }
 
   // ================= LANGUAGE =================
+
   public getLanguage(): AppLanguage {
     return I18nService.getLang();
   }
@@ -254,12 +459,18 @@ class StorageService {
   }
 
   // ================= PRINTER SETTINGS =================
+
   public getPrinterSettings(): PrinterSettings {
-    if (typeof window === 'undefined') return DEFAULT_PRINTER_SETTINGS;
+    if (typeof window === 'undefined') {
+      return DEFAULT_PRINTER_SETTINGS;
+    }
+
     try {
       const raw = localStorage.getItem(STORAGE_PRINTER_KEY);
+
       if (raw) {
         const parsed = JSON.parse(raw);
+
         return {
           ...DEFAULT_PRINTER_SETTINGS,
           ...parsed,
@@ -267,50 +478,69 @@ class StorageService {
         };
       }
     } catch {
-      // fallback
+      // Use default settings.
     }
-    return { ...DEFAULT_PRINTER_SETTINGS, restaurantName: this.getBrandName() };
+
+    return {
+      ...DEFAULT_PRINTER_SETTINGS,
+      restaurantName: this.getBrandName(),
+    };
   }
 
   public savePrinterSettings(settings: PrinterSettings): void {
     if (typeof window === 'undefined') return;
+
     try {
-      localStorage.setItem(STORAGE_PRINTER_KEY, JSON.stringify(settings));
+      localStorage.setItem(
+        STORAGE_PRINTER_KEY,
+        JSON.stringify(settings)
+      );
     } catch (err) {
       console.error('Failed to save printer settings', err);
     }
   }
 
-  // ================= BUSINESS DATE (AUTOMATIC) =================
-  /** Current working day, always computed from the computer clock. */
+  // ================= BUSINESS DATE =================
+
   public getActiveBusinessDate(): string {
     return getBusinessDateNow();
   }
 
-  /** Kept only so older code still compiles. The working day is automatic now. */
+  /** Kept for compatibility with older code. */
   public setActiveBusinessDate(_date: string): void {
-    // intentionally empty
+    // Intentionally empty.
   }
 
   // ================= TABLES MANAGEMENT =================
+
   public getTables(): string[] {
     if (typeof window === 'undefined') return DEFAULT_TABLES;
+
     try {
       const raw = localStorage.getItem(STORAGE_TABLES_KEY);
+
       if (raw) {
         const parsed = JSON.parse(raw);
-        if (Array.isArray(parsed) && parsed.length > 0) return parsed;
+
+        if (Array.isArray(parsed) && parsed.length > 0) {
+          return parsed;
+        }
       }
     } catch {
-      // fallback
+      // Use defaults.
     }
+
     return DEFAULT_TABLES;
   }
 
   public saveTables(tables: string[]): void {
     if (typeof window === 'undefined') return;
+
     try {
-      localStorage.setItem(STORAGE_TABLES_KEY, JSON.stringify(tables));
+      localStorage.setItem(
+        STORAGE_TABLES_KEY,
+        JSON.stringify(tables)
+      );
     } catch (err) {
       console.error('Failed to save tables', err);
     }
@@ -318,51 +548,82 @@ class StorageService {
 
   public addTable(tableName: string): boolean {
     const trimmed = tableName.trim();
+
     if (!trimmed) return false;
+
     const current = this.getTables();
+
     if (current.includes(trimmed)) return false;
-    const updated = [...current, trimmed];
-    this.saveTables(updated);
+
+    this.saveTables([...current, trimmed]);
+
     return true;
   }
 
   public updateTable(oldName: string, newName: string): boolean {
     const trimmed = newName.trim();
+
     if (!trimmed) return false;
+
     const current = this.getTables();
     const index = current.indexOf(oldName);
+
     if (index === -1) return false;
+
     current[index] = trimmed;
     this.saveTables([...current]);
+
     return true;
   }
 
   public deleteTable(tableName: string): boolean {
     const current = this.getTables();
     const updated = current.filter((t) => t !== tableName);
+
     if (updated.length === 0) return false;
+
     this.saveTables(updated);
+
     return true;
   }
 
-  // ================= PRODUCT & FRITES CUSTOMIZATION =================
-  public getProductCustomizations(): Record<string, ProductCustomization> {
+  // ================= PRODUCT CUSTOMIZATION =================
+
+  public getProductCustomizations(): Record<
+    string,
+    ProductCustomization
+  > {
     if (typeof window === 'undefined') return {};
+
     try {
       const raw = localStorage.getItem(STORAGE_CUSTOM_PRODUCTS_KEY);
+
       if (raw) return JSON.parse(raw);
     } catch {
-      // fallback
+      // Use defaults.
     }
+
     return {};
   }
 
-  public saveProductCustomization(productId: string, custom: ProductCustomization): void {
+  public saveProductCustomization(
+    productId: string,
+    custom: ProductCustomization
+  ): void {
     if (typeof window === 'undefined') return;
+
     try {
       const all = this.getProductCustomizations();
-      all[productId] = { ...all[productId], ...custom };
-      localStorage.setItem(STORAGE_CUSTOM_PRODUCTS_KEY, JSON.stringify(all));
+
+      all[productId] = {
+        ...all[productId],
+        ...custom,
+      };
+
+      localStorage.setItem(
+        STORAGE_CUSTOM_PRODUCTS_KEY,
+        JSON.stringify(all)
+      );
     } catch (err) {
       console.error('Failed to save product customization', err);
     }
@@ -370,13 +631,18 @@ class StorageService {
 
   public getMergedProducts(): Product[] {
     const customizations = this.getProductCustomizations();
+
     return PRODUCTS.map((baseProduct) => {
       const custom = customizations[baseProduct.id];
+
       if (!custom) return baseProduct;
 
       const updated = { ...baseProduct };
 
-      if (typeof custom.basePrice === 'number' && !isNaN(custom.basePrice)) {
+      if (
+        typeof custom.basePrice === 'number' &&
+        !isNaN(custom.basePrice)
+      ) {
         updated.basePrice = custom.basePrice;
       }
 
@@ -387,11 +653,21 @@ class StorageService {
         });
       }
 
-      const originallyHadFrites = baseProduct.extras?.some((e) => e.id === 'extra-frites');
-      const hasFrites = custom.hasFrites !== undefined ? custom.hasFrites : originallyHadFrites;
+      const originallyHadFrites = baseProduct.extras?.some(
+        (e) => e.id === 'extra-frites'
+      );
+
+      const hasFrites =
+        custom.hasFrites !== undefined
+          ? custom.hasFrites
+          : originallyHadFrites;
 
       if (hasFrites) {
-        const fritesPrice = typeof custom.fritesPrice === 'number' ? custom.fritesPrice : 5;
+        const fritesPrice =
+          typeof custom.fritesPrice === 'number'
+            ? custom.fritesPrice
+            : 5;
+
         const newExtras: ProductExtraOption[] = [
           {
             id: 'extra-frites',
@@ -400,6 +676,7 @@ class StorageService {
             defaultSelected: false,
           },
         ];
+
         updated.extras = newExtras;
       } else {
         updated.extras = [];
