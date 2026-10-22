@@ -263,7 +263,6 @@ export class ThermalPrinterService {
 
     receipt.push(sep);
     receipt.push(this.lr('Commande :', String(order.orderNumber), c));
-    receipt.push(this.lr('Date :', `${dateStr}  ${timeStr}`, c));
     receipt.push(sep);
 
     order.items.forEach((item, index) => {
