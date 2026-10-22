@@ -1053,19 +1053,19 @@ export const CaisseView: React.FC<Props> = ({
 
             <div className="flex items-center gap-2">
               <input
-                id="daily-extra-amount"
-                type="number"
-                min="0"
-                step="0.01"
-                value={extraAmountInput}
-                onChange={(e) => {
-                  setExtraAmountInput(e.target.value);
-                  setExtraAmountMessage('');
-                  setExtraAmountSaved(false);
-                }}
-                className="flex-1 min-w-0 w-full bg-zinc-950 border border-zinc-700 rounded-lg px-3 py-2 text-sm text-white font-mono focus:outline-none focus:border-amber-500"
-                placeholder="0"
-              />
+  id="daily-extra-amount"
+  type="text"
+  inputMode="decimal"
+  pattern="[0-9]*[.,]?[0-9]*"
+  value={extraAmountInput}
+  onChange={(e) => {
+    setExtraAmountInput(e.target.value);
+    setExtraAmountMessage('');
+    setExtraAmountSaved(false);
+  }}
+  className="flex-1 min-w-0 w-full bg-zinc-950 border border-zinc-700 rounded-lg px-3 py-2 text-sm text-white font-mono focus:outline-none focus:border-amber-500"
+  placeholder="0"
+/>
 
               <span className="text-xs font-bold text-amber-300">DH</span>
 
