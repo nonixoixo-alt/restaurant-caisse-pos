@@ -1,4 +1,4 @@
-import React from 'react';
+import React, { useState } from 'react';
 import {
   Store,
   Bike,
@@ -18,10 +18,15 @@ import {
   ChevronRight,
   Minimize2,
   Maximize2,
+  Lock,
+  Download,
 } from 'lucide-react';
 import { PrinterSettings } from '../types/pos';
 import { I18nService } from '../services/i18n';
 import { storage } from '../services/storage';
+import { credit } from '../services/credit';
+import { ThermalPrinterService } from '../services/printer';
+import { formatDisplayDate } from '../services/businessDate';
 
 export type ActiveTab =
   | 'caisse'
@@ -61,6 +66,135 @@ export const Sidebar: React.FC<Props> = ({
   const isArabic = I18nService.getLang() === 'ar';
   const brandName = storage.getBrandName();
 
+  // ---------- Clôture de la journée ----------
+  const [showClose, setShowClose] = useState(false);
+  const [printZ, setPrintZ] = useState(true);
+  const [closing, setClosing] = useState(false);
+  const [closeError, setCloseError] = useState<string | null>(null);
+
+  const openClose = () => {
+    setCloseError(null);
+    setPrintZ(true);
+    setShowClose(true);
+  };
+
+  const handleBackup = () => {
+    const blob = new Blob([storage.exportBackupJson()], { type: 'application/json' });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = `caisse-sauvegarde-${activeBusinessDate}.json`;
+    document.body.appendChild(a);
+    a.click();
+    a.remove();
+    URL.revokeObjectURL(url);
+  };
+
+  const handleConfirmClose = async () => {
+    setClosing(true);
+    setCloseError(null);
+    try {
+      if (printZ) {
+        const report = credit.getDailyReportWithCredit(activeBusinessDate);
+        const res = await ThermalPrinterService.printDailyReport(report);
+        if (!res.success) {
+          setCloseError(
+            (res.error || (isArabic ? 'تعذرت الطباعة.' : "Impression impossible."))
+          );
+          setPrintZ(false); // الضغط مرة أخرى يغلق اليوم بدون طباعة
+          setClosing(false);
+          return;
+        }
+      }
+      storage.closeDay();
+      window.location.reload(); // يعيد تحميل البرنامج ليبدأ باليوم الجديد
+    } catch (err) {
+      setCloseError((err as Error).message || 'Erreur');
+      setClosing(false);
+    }
+  };
+
+  const closeModal = showClose
+    ? (() => {
+        const rep = credit.getDailyReportWithCredit(activeBusinessDate);
+        return (
+          <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/70 p-4">
+            <div className="w-full max-w-md rounded-2xl bg-zinc-900 border border-zinc-700 p-5 space-y-4 shadow-2xl">
+              <h3 className="text-base font-extrabold text-white flex items-center gap-2">
+                <Lock className="w-4 h-4 text-amber-400" />
+                {isArabic ? 'إغلاق اليوم' : 'Clôturer la journée'}
+              </h3>
+
+              <div className="rounded-xl bg-zinc-950 border border-zinc-800 p-3 space-y-1.5 text-sm">
+                <div className="flex justify-between text-zinc-400">
+                  <span>{isArabic ? 'التاريخ' : 'Date'}</span>
+                  <span className="font-mono font-bold text-emerald-400">{formatDisplayDate(activeBusinessDate)}</span>
+                </div>
+                <div className="flex justify-between text-zinc-400">
+                  <span>{isArabic ? 'عدد الطلبات' : 'Commandes'}</span>
+                  <span className="font-mono font-bold text-white">{rep.ordersCount}</span>
+                </div>
+                <div className="flex justify-between text-zinc-400">
+                  <span>{isArabic ? 'المجموع العام' : 'Total général'}</span>
+                  <span className="font-mono font-bold text-white">{rep.totalGeneral} DH</span>
+                </div>
+              </div>
+
+              <p className="text-xs text-zinc-400 leading-relaxed">
+                {isArabic
+                  ? 'سيتم حفظ كل طلبات هذا اليوم وتقريره في الأرشيف، ثم يبدأ يوم جديد. لا يُحذف أي شيء.'
+                  : "Toutes les commandes et le rapport de ce jour sont conservés dans l'historique, puis un nouveau jour commence. Rien n'est supprimé."}
+              </p>
+
+              <label className="flex items-center gap-2 text-xs text-zinc-300 cursor-pointer">
+                <input type="checkbox" checked={printZ} onChange={(e) => setPrintZ(e.target.checked)} />
+                {isArabic ? 'طباعة تقرير Z قبل الإغلاق' : 'Imprimer le rapport Z avant la clôture'}
+              </label>
+
+              {closeError && (
+                <div className="rounded-lg bg-amber-950/80 border border-amber-600/60 p-2.5 text-xs text-amber-200">
+                  {closeError}
+                  <div className="text-[11px] text-zinc-400 mt-1">
+                    {isArabic
+                      ? 'يمكنك الضغط مرة أخرى لإغلاق اليوم بدون طباعة.'
+                      : 'Vous pouvez appuyer à nouveau pour clôturer sans imprimer.'}
+                  </div>
+                </div>
+              )}
+
+              <button
+                type="button"
+                onClick={handleBackup}
+                className="w-full flex items-center justify-center gap-2 py-2 rounded-xl text-xs font-bold bg-zinc-800 hover:bg-zinc-700 text-zinc-200 border border-zinc-700"
+              >
+                <Download className="w-4 h-4" />
+                {isArabic ? 'تنزيل نسخة احتياطية (.json)' : 'Télécharger une sauvegarde (.json)'}
+              </button>
+
+              <div className="flex gap-2">
+                <button
+                  type="button"
+                  onClick={() => setShowClose(false)}
+                  disabled={closing}
+                  className="flex-1 py-2.5 rounded-xl text-sm font-bold bg-zinc-800 hover:bg-zinc-700 text-zinc-200"
+                >
+                  {isArabic ? 'إلغاء' : 'Annuler'}
+                </button>
+                <button
+                  type="button"
+                  onClick={handleConfirmClose}
+                  disabled={closing}
+                  className="flex-1 py-2.5 rounded-xl text-sm font-extrabold bg-amber-400 hover:bg-amber-300 text-zinc-950 disabled:opacity-60"
+                >
+                  {closing ? '...' : isArabic ? 'إغلاق اليوم' : 'Clôturer'}
+                </button>
+              </div>
+            </div>
+          </div>
+        );
+      })()
+    : null;
+
   if (mode === 'hidden') {
     return null;
   }
@@ -80,6 +214,7 @@ export const Sidebar: React.FC<Props> = ({
   // MINI COLLAPSED RAIL (Icons only, ~60px width)
   if (mode === 'collapsed') {
     return (
+      <>
       <aside className="w-16 bg-zinc-950 border-e border-zinc-800/80 flex flex-col justify-between shrink-0 select-none h-screen transition-all duration-200 z-30">
         <div>
           {/* Header with expand / hide actions */}
@@ -152,6 +287,14 @@ export const Sidebar: React.FC<Props> = ({
 
         {/* Printer Status Minimal Footer */}
         <div className="p-2 border-t border-zinc-800/80 bg-zinc-900/40 flex flex-col items-center gap-1">
+          <button
+            type="button"
+            onClick={openClose}
+            title={isArabic ? 'إغلاق اليوم' : 'Clôturer la journée'}
+            className="w-10 h-10 rounded-xl bg-amber-500/10 border border-amber-500/30 flex items-center justify-center text-amber-400 hover:bg-amber-500/20 cursor-pointer"
+          >
+            <Lock className="w-4 h-4" />
+          </button>
           <div
             className="w-10 h-10 rounded-xl bg-zinc-900 border border-zinc-800 flex items-center justify-center relative cursor-help"
             title={`${printerSettings.printerName} (${printerSettings.printerConnected ? 'Connectée' : 'Hors ligne'})`}
@@ -167,11 +310,14 @@ export const Sidebar: React.FC<Props> = ({
           </div>
         </div>
       </aside>
+      {closeModal}
+      </>
     );
   }
 
   // FULL EXPANDED SIDEBAR (256px width)
   return (
+    <>
     <aside className="w-64 bg-zinc-950 border-e border-zinc-800/80 flex flex-col justify-between shrink-0 select-none h-screen transition-all duration-200 z-30">
       {/* Brand Header */}
       <div>
@@ -219,8 +365,20 @@ export const Sidebar: React.FC<Props> = ({
         <div className="px-3.5 py-2 bg-zinc-900/60 border-b border-zinc-800/60 flex items-center justify-between text-xs text-zinc-400">
           <span className="font-mono text-[11px]">{t.activeDate}</span>
           <span className="font-mono font-bold text-emerald-400 bg-emerald-950/60 px-2 py-0.5 rounded border border-emerald-800/50">
-            {activeBusinessDate}
+            {formatDisplayDate(activeBusinessDate)}
           </span>
+        </div>
+
+        {/* Clôture de la journée */}
+        <div className="px-3.5 py-2 border-b border-zinc-800/60">
+          <button
+            type="button"
+            onClick={openClose}
+            className="w-full flex items-center justify-center gap-2 py-2 rounded-xl text-xs font-extrabold bg-amber-500/10 hover:bg-amber-500/20 text-amber-400 border border-amber-500/30 cursor-pointer"
+          >
+            <Lock className="w-3.5 h-3.5" />
+            {isArabic ? 'إغلاق اليوم' : 'Clôturer la journée'}
+          </button>
         </div>
 
         {/* Navigation list */}
@@ -287,6 +445,8 @@ export const Sidebar: React.FC<Props> = ({
         </div>
       </div>
     </aside>
+    {closeModal}
+    </>
   );
 };
 
