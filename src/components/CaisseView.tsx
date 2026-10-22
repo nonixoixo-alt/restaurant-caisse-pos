@@ -133,7 +133,6 @@ export const CaisseView: React.FC<Props> = ({
 
     const handleValidateDailyExtraAmount = () => {
   handleSaveExtraAmount();
-  setActiveKeypad(null);
 };
     
     if (
