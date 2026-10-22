@@ -323,6 +323,65 @@ export class ThermalPrinterService {
     return this.renderDoc(this.combineSlips(this.buildOrderSlips(order, settings), settings), settings);
   }
 
+  /**
+   * Builds the product-quantity block for one order type.
+   * Returns a clean table-like listing:
+   *   PRODUIT                QTE
+   *   Tacos                   25
+   *   Pizza                   12
+   *   ...
+   *   Total articles          37
+   * Products with zero quantity are skipped. When the list is empty, prints "(aucun produit)".
+   */
+  private static productQuantityBlock(
+    products: DailyReport['productQuantities'],
+    type: 'livraison' | 'aEmporter' | 'surPlace',
+    cols: number
+  ): string[] {
+    if (!products || products.length === 0) {
+      return ['  (aucun produit)'];
+    }
+
+    const rows: { name: string; qty: number }[] = products
+      .map((p) => ({
+        name: String(p.productName ?? '').trim(),
+        qty: Number(p[type] ?? 0),
+      }))
+      .filter((r) => r.name.length > 0 && Number.isFinite(r.qty) && r.qty > 0);
+
+    if (rows.length === 0) {
+      return ['  (aucun produit)'];
+    }
+
+    // Sort by quantity desc, then name asc, so the most sold products appear first.
+    rows.sort((a, b) => {
+      if (b.qty !== a.qty) return b.qty - a.qty;
+      return a.name.localeCompare(b.name, 'fr');
+    });
+
+    const lines: string[] = [];
+    // Column header
+    lines.push(this.lr('  PRODUIT', 'QTE', cols));
+
+    let totalQty = 0;
+    rows.forEach((row) => {
+      totalQty += row.qty;
+      // Wrap long product names, indenting continuation lines.
+      const wrapped = this.wrap(row.name, cols - 6, '  ');
+      wrapped.forEach((line, idx) => {
+        if (idx === wrapped.length - 1) {
+          lines.push(this.lr(line, String(row.qty), cols));
+        } else {
+          lines.push(line);
+        }
+      });
+    });
+
+    lines.push(this.lr('  Total articles', String(totalQty), cols));
+
+    return lines;
+  }
+
   /** Daily report (Rapport Z) as text rows. */
   public static buildDailyReportRows(
     report: DailyReport,
@@ -341,21 +400,10 @@ export class ThermalPrinterService {
         big: this.center(line, bc),
       }));
 
-    const products = report.productQuantities ?? [];
-
-    const productRows = (
-      type: 'livraison' | 'aEmporter' | 'surPlace'
-    ): string[] =>
-      products.flatMap((product) => {
-        const quantity = Number(product[type] ?? 0);
-
-        if (quantity <= 0) return [];
-
-        return this.wrap(
-          `${product.productName} x ${quantity}`,
-          c
-        );
-      });
+    // Use a safe copy so a missing field never crashes the print.
+    const products = Array.isArray(report.productQuantities)
+      ? report.productQuantities
+      : [];
 
     const extraAmount = Number(report.extraAmount ?? 0);
 
@@ -365,30 +413,41 @@ export class ThermalPrinterService {
       ...centered(`Date d'activite : ${report.businessDate}`),
       sep,
 
+      // ---------------- SUR PLACE ----------------
+      'SUR PLACE',
+      this.lr('Nombre de commandes', String(report.surPlace.count), c),
+      sep,
+      ...this.productQuantityBlock(products, 'surPlace', c),
+      sep,
+      this.lr('TOTAL SUR PLACE', m(report.surPlace.total), c),
+      sep,
+
+      // ---------------- A EMPORTER ----------------
+      'A EMPORTER',
+      this.lr('Nombre de commandes', String(report.aEmporter.count), c),
+      sep,
+      ...this.productQuantityBlock(products, 'aEmporter', c),
+      sep,
+      this.lr('TOTAL A EMPORTER', m(report.aEmporter.total), c),
+      sep,
+
+      // ---------------- LIVRAISON ----------------
       'LIVRAISON',
       this.lr('Nombre de commandes', String(report.livraison.count), c),
-      ...productRows('livraison'),
+      sep,
+      ...this.productQuantityBlock(products, 'livraison', c),
+      sep,
       this.lr('Total produits', m(report.livraison.subtotal), c),
       this.lr('Frais livraison', m(report.livraison.deliveryFees), c),
       this.lr('TOTAL LIVRAISON', m(report.livraison.total), c),
       sep,
 
-      'A EMPORTER',
-      this.lr('Nombre de commandes', String(report.aEmporter.count), c),
-      ...productRows('aEmporter'),
-      this.lr('TOTAL A EMPORTER', m(report.aEmporter.total), c),
-      sep,
-
-      'SUR PLACE',
-      this.lr('Nombre de commandes', String(report.surPlace.count), c),
-      ...productRows('surPlace'),
-      this.lr('TOTAL SUR PLACE', m(report.surPlace.total), c),
-      sep,
-
+      // ---------------- EXTRA AMOUNT ----------------
       'MONTANT SUPPLEMENTAIRE',
       this.lr('Montant ajoute', m(extraAmount), c),
       sep,
 
+      // ---------------- GRAND TOTAL ----------------
       ...this.bigPair('TOTAL GENERAL', m(report.totalGeneral), bc),
       this.lr('Nombre de tickets', String(report.ordersCount), c),
       sep,
