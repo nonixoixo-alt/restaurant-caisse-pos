@@ -90,7 +90,9 @@ export const CaisseView: React.FC<Props> = ({
   const [extraAmountSaved, setExtraAmountSaved] = useState<boolean>(true);
 
   // Keypad modal state
-  const [activeKeypad, setActiveKeypad] = useState<'cash' | null>(null);
+  const [activeKeypad, setActiveKeypad] = useState<
+  'cash' | 'dailyExtra' | null
+>(null);
   const [supplementTarget, setSupplementTarget] = useState<string | null>(null);
   const [supplementValue, setSupplementValue] = useState<string>('');
 
@@ -1165,18 +1167,26 @@ export const CaisseView: React.FC<Props> = ({
       )}
 
       {/* Cash keypad */}
-      {activeKeypad === 'cash' && (
-        <NumericKeypad
-          title={t.keypadTitleAmount}
-          unit="DH"
-          value={cashTendered}
-          minAmount={finalTotal}
-          onValueChange={(val) => setCashTendered(val)}
-          onValidate={() => setActiveKeypad(null)}
-          onClose={() => setActiveKeypad(null)}
-          isArabic={isArabic}
-        />
-      )}
+      {activeKeypad === 'dailyExtra' && (
+  <NumericKeypad
+    title={
+      isArabic
+        ? 'المبلغ الإضافي ديال النهار'
+        : 'Montant supplémentaire du jour'
+    }
+    unit="DH"
+    value={extraAmountInput}
+    allowDecimals
+    onValueChange={(val) => {
+      setExtraAmountInput(val);
+      setExtraAmountMessage('');
+      setExtraAmountSaved(false);
+    }}
+    onValidate={handleValidateDailyExtraAmount}
+    onClose={() => setActiveKeypad(null)}
+    isArabic={isArabic}
+  />
+)}
 
       {/* Free supplement keypad */}
       {supplementTarget && (
