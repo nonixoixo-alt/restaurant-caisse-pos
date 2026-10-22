@@ -363,6 +363,44 @@ export class ThermalPrinterService {
       ...centered('*** CLOTURE DE CAISSE ***'),
     ];
   }
+    const c = this.getCols(settings);
+    const bc = this.bigCols(c);
+    const sep = '-'.repeat(c);
+    const m = (value: unknown): string => `${this.money(value)} DH`;
+    const centered = (value: string): string[] => this.wrap(value, c).map((l) => this.center(l, c));
+    const big = (value: string): { big: string }[] =>
+      this.wrap(value, bc).map((l) => ({ big: this.center(l, bc) }));
+
+    return [
+      ...big('RAPPORT JOURNALIER (Z)'),
+      ...centered(settings.restaurantName || 'Restaurant'),
+      ...centered(`Date d'activite : ${report.businessDate}`),
+      sep,
+
+      'LIVRAISON',
+      this.lr('Commandes', String(report.livraison.count), c),
+      this.lr('Produits', m(report.livraison.subtotal), c),
+      this.lr('Frais livraison', m(report.livraison.deliveryFees), c),
+      this.lr('Sous-total', m(report.livraison.total), c),
+      sep,
+
+      'A EMPORTER',
+      this.lr('Commandes', String(report.aEmporter.count), c),
+      this.lr('Total', m(report.aEmporter.total), c),
+      sep,
+
+      'SUR PLACE',
+      this.lr('Commandes', String(report.surPlace.count), c),
+      this.lr('Total', m(report.surPlace.total), c),
+      sep,
+
+      ...this.bigPair('TOTAL GENERAL', m(report.totalGeneral), bc),
+      this.lr('Nombre de tickets', String(report.ordersCount), c),
+      sep,
+
+      ...centered('*** CLOTURE DE CAISSE ***'),
+    ];
+  }
 
   public static generateDailyReportHtml(report: DailyReport, settings: PrinterSettings): string {
     return this.renderDoc(this.buildDailyReportRows(report, settings), settings);
