@@ -131,10 +131,6 @@ export const CaisseView: React.FC<Props> = ({
     const trimmed = extraAmountInput.trim();
     const amount = Number(trimmed);
 
-    const handleValidateDailyExtraAmount = () => {
-  handleSaveExtraAmount();
-};
-    
     if (
       trimmed === '' ||
       !Number.isFinite(amount) ||
@@ -159,6 +155,44 @@ export const CaisseView: React.FC<Props> = ({
         isArabic ? 'تحفظ المبلغ بنجاح' : 'Montant enregistré'
       );
       setExtraAmountSaved(true);
+    } else {
+      setExtraAmountMessage(
+        isArabic ? 'فشل حفظ المبلغ' : 'Échec de l’enregistrement'
+      );
+      setExtraAmountSaved(false);
+    }
+  };
+
+  // Validate and save from the keypad, then close on success
+  const handleValidateDailyExtraAmount = () => {
+    const trimmed = extraAmountInput.trim();
+    const amount = Number(trimmed);
+
+    if (
+      trimmed === '' ||
+      !Number.isFinite(amount) ||
+      amount < 0
+    ) {
+      setExtraAmountMessage(
+        isArabic ? 'دخل مبلغ صحيح (صفر أو أكثر)' : 'Saisissez un montant valide (zéro ou plus)'
+      );
+      setExtraAmountSaved(false);
+      return;
+    }
+
+    const roundedAmount = Math.round(amount * 100) / 100;
+    const success = storage.saveDailyExtraAmount(
+      activeBusinessDate,
+      roundedAmount
+    );
+
+    if (success) {
+      setExtraAmountInput(String(roundedAmount));
+      setExtraAmountMessage(
+        isArabic ? 'تحفظ المبلغ بنجاح' : 'Montant enregistré'
+      );
+      setExtraAmountSaved(true);
+      setActiveKeypad(null);
     } else {
       setExtraAmountMessage(
         isArabic ? 'فشل حفظ المبلغ' : 'Échec de l’enregistrement'
@@ -1059,14 +1093,12 @@ export const CaisseView: React.FC<Props> = ({
 
             <div className="flex items-center gap-2">
               <button
-  type="button"
-  onClick={() => setActiveKeypad('dailyExtra')}
-  className="flex-1 min-w-0 bg-zinc-950 border border-zinc-700 rounded-lg px-3 py-2 text-sm text-white font-mono text-left"
->
-  {extraAmountInput || '0'} DH
-</button>
-
-              <span className="text-xs font-bold text-amber-300">DH</span>
+                type="button"
+                onClick={() => setActiveKeypad('dailyExtra')}
+                className="flex-1 min-w-0 bg-zinc-950 border border-zinc-700 rounded-lg px-3 py-2 text-sm text-white font-mono text-left"
+              >
+                {extraAmountInput || '0'} DH
+              </button>
 
               <button
                 type="button"
@@ -1165,27 +1197,42 @@ export const CaisseView: React.FC<Props> = ({
         />
       )}
 
-      {/* Cash keypad */}
+      {/* Cash keypad - restored */}
+      {activeKeypad === 'cash' && (
+        <NumericKeypad
+          title={t.amountReceivedLabel || (isArabic ? 'المبلغ المستلم' : 'Montant reçu')}
+          unit="DH"
+          value={cashTendered}
+          onValueChange={(val) => setCashTendered(val)}
+          onValidate={() => {
+            setActiveKeypad(null);
+          }}
+          onClose={() => setActiveKeypad(null)}
+          isArabic={isArabic}
+        />
+      )}
+
+      {/* Daily extra amount keypad */}
       {activeKeypad === 'dailyExtra' && (
-  <NumericKeypad
-    title={
-      isArabic
-        ? 'المبلغ الإضافي ديال النهار'
-        : 'Montant supplémentaire du jour'
-    }
-    unit="DH"
-    value={extraAmountInput}
-    allowDecimals
-    onValueChange={(val) => {
-      setExtraAmountInput(val);
-      setExtraAmountMessage('');
-      setExtraAmountSaved(false);
-    }}
-    onValidate={handleValidateDailyExtraAmount}
-    onClose={() => setActiveKeypad(null)}
-    isArabic={isArabic}
-  />
-)}
+        <NumericKeypad
+          title={
+            isArabic
+              ? 'المبلغ الإضافي ديال النهار'
+              : 'Montant supplémentaire du jour'
+          }
+          unit="DH"
+          value={extraAmountInput}
+          allowDecimals
+          onValueChange={(val) => {
+            setExtraAmountInput(val);
+            setExtraAmountMessage('');
+            setExtraAmountSaved(false);
+          }}
+          onValidate={handleValidateDailyExtraAmount}
+          onClose={() => setActiveKeypad(null)}
+          isArabic={isArabic}
+        />
+      )}
 
       {/* Free supplement keypad */}
       {supplementTarget && (
