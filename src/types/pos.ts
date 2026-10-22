@@ -55,10 +55,10 @@ export interface OrderItem {
 
 export interface Order {
   id: string;
-  orderNumber: string; // e.g. '#001'
+  orderNumber: string;
   orderNumberSeq: number;
-  createdAt: string; // ISO format
-  businessDate: string; // YYYY-MM-DD
+  createdAt: string;
+  businessDate: string;
   orderType: OrderType;
   paymentMethod: PaymentMethod;
   status: OrderStatus;
@@ -69,9 +69,9 @@ export interface Order {
   changeReturned?: number;
   customerName?: string;
   customerPhone?: string;
-  customerId?: string; // credit customer (when paymentMethod === 'credit')
-  deliveryAddress?: string; // used for Lieu / Zone
-  deliveryLocation?: string; // e.g. 'دراركة'
+  customerId?: string;
+  deliveryAddress?: string;
+  deliveryLocation?: string;
   tableNumber?: string;
   items: OrderItem[];
   printed: boolean;
@@ -83,15 +83,15 @@ export interface Customer {
   id: string;
   name: string;
   phone?: string;
-  createdAt: string; // ISO
+  createdAt: string;
 }
 
 export interface CreditPayment {
   id: string;
   customerId: string;
   amount: number;
-  createdAt: string; // ISO
-  businessDate: string; // YYYY-MM-DD (day the money was collected)
+  createdAt: string;
+  businessDate: string;
   note?: string;
 }
 
@@ -105,9 +105,19 @@ export interface PrinterSettings {
   restaurantAddress: string;
   ticketFooterMessage: string;
   landscapeLivraison: boolean;
-  printerConnected: boolean; // toggle or detected state
+  printerConnected: boolean;
 }
 
+/** الكمية المباعة من منتوج واحد حسب نوع الطلب */
+export interface DailyProductQuantity {
+  productId: string;
+  productName: string;
+  livraison: number;
+  aEmporter: number;
+  surPlace: number;
+}
+
+/** تقرير اليوم */
 export interface DailyReport {
   businessDate: string;
   livraison: {
@@ -124,13 +134,17 @@ export interface DailyReport {
     count: number;
     total: number;
   };
+  /** المبلغ الإضافي المسجل لهذا اليوم، منفصل عن مبيعات المنتجات */
+  extraAmount?: number;
+  /** كميات جميع المنتجات المباعة حسب نوع الطلب */
+  productQuantities?: DailyProductQuantity[];
   totalGeneral: number;
   paymentBreakdown: {
     especes: number;
     carte: number;
     virement: number;
-    credit?: number; // sold on credit this day (not yet collected)
+    credit?: number;
   };
-  creditCollected?: number; // credit debts collected this day
+  creditCollected?: number;
   ordersCount: number;
 }
