@@ -55,6 +55,59 @@ export const DEFAULT_TABLES: string[] = Array.from(
   (_, i) => `Table ${i + 1}`
 );
 
+// ================= PRODUCT FAMILY GROUPING =================
+//
+// The daily report needs to group variants under a single family name:
+//   "Tacos Dinde" + "Tacos Mixte" -> "Tacos"
+//   "Hamburger" + "Burger Boeuf" + "Cheese Burger" -> "Burger"
+//
+// Rules:
+//   1. If a category has a fixed family label below, use it.
+//   2. Otherwise, use the FIRST WORD of the product name.
+//
+// When the product is not found in the catalog (legacy / custom product),
+// we fall back to the first word of the saved productName.
+
+const CATEGORY_FAMILY_LABELS: Record<string, string> = {
+  hamburger: 'Burger',   // names start with Hamburger/Burger/Cheese/Double/Chicken
+  boissons: 'Boisson',   // Jus + Eau + Canette -> all drinks
+  menus: 'Menu',
+};
+
+/** First word of a name, keeping the original accents/case. */
+function firstWord(name: string): string {
+  const clean = String(name ?? '').trim();
+  if (!clean) return '';
+  const match = clean.match(/^[^\s]+/);
+  return match ? match[0] : clean;
+}
+
+/**
+ * Resolves the grouping key/label for an order item.
+ * - Prefers the catalog product (by id) to get categoryId and canonical name.
+ * - Falls back to the saved productName for legacy items.
+ */
+function resolveProductFamily(
+  productId: string,
+  savedName: string
+): { key: string; label: string } {
+  const catalogProduct = productId
+    ? PRODUCTS.find((p) => p.id === productId)
+    : undefined;
+
+  const canonicalName = catalogProduct?.name ?? savedName ?? '';
+  const categoryId = catalogProduct?.categoryId ?? '';
+
+  const fixedLabel = CATEGORY_FAMILY_LABELS[categoryId];
+  if (fixedLabel) {
+    return { key: `cat:${categoryId}`, label: fixedLabel };
+  }
+
+  const label = firstWord(canonicalName);
+  const key = `word:${label.toLowerCase()}`;
+  return { key: label ? key : `name:${canonicalName.toLowerCase()}`, label: label || canonicalName };
+}
+
 class StorageService {
   private memoryOrders: Order[] = [];
   private isLoaded = false;
@@ -337,34 +390,37 @@ class StorageService {
         report.surPlace.total += o.total;
       }
 
-      // Aggregate quantities by product and order type.
+      // Aggregate quantities by PRODUCT FAMILY and order type.
+      // Variants (Tacos Dinde, Tacos Mixte, ...) are grouped under "Tacos".
       (o.items || []).forEach((item) => {
         const productId = item.productId || '';
-        const productName = item.productName || 'Produit sans nom';
-        const productKey = productId || productName;
+        const savedName = item.productName || '';
+        const quantity = Number(item.quantity) || 0;
 
-        let product = productMap.get(productKey);
+        if (quantity <= 0) return;
 
-        if (!product) {
-          product = {
-            productId: productId || productName,
-            productName,
+        const family = resolveProductFamily(productId, savedName);
+        if (!family.label) return;
+
+        let bucket = productMap.get(family.key);
+
+        if (!bucket) {
+          bucket = {
+            productId: family.key,
+            productName: family.label,
             livraison: 0,
             aEmporter: 0,
             surPlace: 0,
           };
-
-          productMap.set(productKey, product);
+          productMap.set(family.key, bucket);
         }
 
-        const quantity = Number(item.quantity) || 0;
-
         if (o.orderType === 'livraison') {
-          product.livraison += quantity;
+          bucket.livraison += quantity;
         } else if (o.orderType === 'a_emporter') {
-          product.aEmporter += quantity;
+          bucket.aEmporter += quantity;
         } else if (o.orderType === 'sur_place') {
-          product.surPlace += quantity;
+          bucket.surPlace += quantity;
         }
       });
     });
