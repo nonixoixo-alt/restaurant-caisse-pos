@@ -54,18 +54,18 @@ export const CaisseView: React.FC<Props> = ({
 
   // Load products dynamically with custom prices
   const [productsList, setProductsList] = useState<Product[]>([]);
-  // Categories = official ones + the ones added from the Produits screen
   const categoriesList = catalog.getAllCategories();
   const [tablesList, setTablesList] = useState<string[]>([]);
 
-  // Category filter state - default to first category 'tacos'
+  // Category filter state
   const [selectedCategoryId, setSelectedCategoryId] = useState<string | null>(null);
   const [searchQuery, setSearchQuery] = useState<string>('');
 
   // Cart state
   const [cartItems, setCartItems] = useState<CartItem[]>([]);
-  const [orderType, setOrderType] = useState<OrderType>(selectedTablePreset ? 'sur_place' : 'sur_place');
-  // Payment method choice was removed: every order is recorded as cash.
+  const [orderType, setOrderType] = useState<OrderType>(
+    selectedTablePreset ? 'sur_place' : 'sur_place'
+  );
   const [payByCredit, setPayByCredit] = useState<boolean>(false);
   const [creditCustomers, setCreditCustomers] = useState(() => credit.getCustomers());
   const [creditCustomerId, setCreditCustomerId] = useState<string>('');
@@ -77,7 +77,6 @@ export const CaisseView: React.FC<Props> = ({
 
   // Order Details
   const [tableNumber, setTableNumber] = useState<string>(selectedTablePreset || 'Table 1');
-  // Delivery fee choices come from Settings > Livraison (default 5, 7, 8, 10, 15)
   const deliveryFeeOptions = DeliveryFees.get();
   const [deliveryFee, setDeliveryFee] = useState<number>(() => {
     const fees = DeliveryFees.get();
@@ -85,9 +84,13 @@ export const CaisseView: React.FC<Props> = ({
   });
   const [cashTendered, setCashTendered] = useState<string>('');
 
+  // Daily extra amount: independent of orders and payment calculations
+  const [extraAmountInput, setExtraAmountInput] = useState<string>('0');
+  const [extraAmountMessage, setExtraAmountMessage] = useState<string>('');
+  const [extraAmountSaved, setExtraAmountSaved] = useState<boolean>(true);
+
   // Keypad modal state
   const [activeKeypad, setActiveKeypad] = useState<'cash' | null>(null);
-  // Supplément libre : quel article est en cours d'édition ? (null = pas de keypad supplément ouvert)
   const [supplementTarget, setSupplementTarget] = useState<string | null>(null);
   const [supplementValue, setSupplementValue] = useState<string>('');
 
@@ -98,12 +101,14 @@ export const CaisseView: React.FC<Props> = ({
   const [isSubmitting, setIsSubmitting] = useState<boolean>(false);
   const [notificationMsg, setNotificationMsg] = useState<string | null>(null);
 
-  // Load merged products and tables on mount
+  // Load products and tables on mount
   useEffect(() => {
     const prods = catalog.getAllProducts();
     setProductsList(prods);
+
     const tbls = storage.getTables();
     setTablesList(tbls);
+
     if (selectedTablePreset && tbls.includes(selectedTablePreset)) {
       setTableNumber(selectedTablePreset);
     } else if (tbls.length > 0 && !tbls.includes(tableNumber)) {
@@ -111,7 +116,52 @@ export const CaisseView: React.FC<Props> = ({
     }
   }, [selectedTablePreset]);
 
-  // Filter products: When category is selected, ONLY show products belonging to that category!
+  // Load the saved extra amount whenever the active business date changes
+  useEffect(() => {
+    const amount = storage.getDailyExtraAmount(activeBusinessDate);
+    setExtraAmountInput(String(amount));
+    setExtraAmountMessage('');
+    setExtraAmountSaved(true);
+  }, [activeBusinessDate]);
+
+  // Save the extra amount for the active business date
+  const handleSaveExtraAmount = () => {
+    const trimmed = extraAmountInput.trim();
+    const amount = Number(trimmed);
+
+    if (
+      trimmed === '' ||
+      !Number.isFinite(amount) ||
+      amount < 0
+    ) {
+      setExtraAmountMessage(
+        isArabic ? 'دخل مبلغ صحيح (صفر أو أكثر)' : 'Saisissez un montant valide (zéro ou plus)'
+      );
+      setExtraAmountSaved(false);
+      return;
+    }
+
+    const roundedAmount = Math.round(amount * 100) / 100;
+    const success = storage.saveDailyExtraAmount(
+      activeBusinessDate,
+      roundedAmount
+    );
+
+    if (success) {
+      setExtraAmountInput(String(roundedAmount));
+      setExtraAmountMessage(
+        isArabic ? 'تحفظ المبلغ بنجاح' : 'Montant enregistré'
+      );
+      setExtraAmountSaved(true);
+    } else {
+      setExtraAmountMessage(
+        isArabic ? 'فشل حفظ المبلغ' : 'Échec de l’enregistrement'
+      );
+      setExtraAmountSaved(false);
+    }
+  };
+
+  // Filter products
   const currentCategoryProducts = productsList.filter((p) => {
     if (searchQuery.trim()) {
       return (
@@ -122,24 +172,37 @@ export const CaisseView: React.FC<Props> = ({
     return p.categoryId === selectedCategoryId;
   });
 
-  /** Recalcule le total d'une ligne : (unitPrice x quantity) + customSupplement (une seule fois). */
-  const recalcItemTotal = (unitPrice: number, quantity: number, customSupplement?: number): number => {
+  /** Recalculate a line total: (unit price x quantity) + custom supplement once. */
+  const recalcItemTotal = (
+    unitPrice: number,
+    quantity: number,
+    customSupplement?: number
+  ): number => {
     const base = unitPrice * quantity;
     const supp = Number.isFinite(customSupplement) ? Number(customSupplement) : 0;
     return Math.round((base + supp) * 100) / 100;
   };
 
-  // Calculate cart financials
+  // Calculate cart financials. The daily extra amount is deliberately excluded.
   const subtotal = cartItems.reduce((acc, item) => acc + item.total, 0);
-  const finalTotal = subtotal + (orderType === 'livraison' ? Number(deliveryFee || 0) : 0);
+  const finalTotal =
+    subtotal + (orderType === 'livraison' ? Number(deliveryFee || 0) : 0);
   const numericTendered = parseFloat(cashTendered) || 0;
-  const changeDue = numericTendered > finalTotal ? numericTendered - finalTotal : 0;
-  const isCashInsufficient = paymentMethod === 'especes' && cashTendered !== '' && numericTendered < finalTotal;
+  const changeDue =
+    numericTendered > finalTotal ? numericTendered - finalTotal : 0;
+  const isCashInsufficient =
+    paymentMethod === 'especes' &&
+    cashTendered !== '' &&
+    numericTendered < finalTotal;
   const isCreditMissing = payByCredit && !creditCustomerId;
-  const selectedCreditCustomer = creditCustomers.find((c) => c.id === creditCustomerId);
-  const creditBalanceBefore = creditCustomerId ? credit.getBalance(creditCustomerId) : 0;
+  const selectedCreditCustomer = creditCustomers.find(
+    (c) => c.id === creditCustomerId
+  );
+  const creditBalanceBefore = creditCustomerId
+    ? credit.getBalance(creditCustomerId)
+    : 0;
 
-  // Add product to cart logic
+  // Add product to cart
   const handleProductClick = (product: Product) => {
     if (product.hasSizes || (product.extras && product.extras.length > 0)) {
       setProductForOptions(product);
@@ -153,39 +216,46 @@ export const CaisseView: React.FC<Props> = ({
     options: CartItemOption,
     unitPrice: number
   ) => {
-    // NOTE: the product name stays the plain product name. Size and extras are kept
-    // in `options` and shown/printed separately (this removed the duplicated "Frites").
     const extrasKey = (options.extras || []).map((e) => e.id).sort().join('_');
     const itemKey = `${product.id}_${options.size || 'std'}_${extrasKey}`;
 
     setCartItems((prev) => {
-      const existingIndex = prev.findIndex((item) => item.cartItemId === itemKey);
+      const existingIndex = prev.findIndex(
+        (item) => item.cartItemId === itemKey
+      );
+
       if (existingIndex >= 0) {
         const updated = [...prev];
         const current = updated[existingIndex];
         const newQty = current.quantity + 1;
+
         updated[existingIndex] = {
           ...current,
           quantity: newQty,
-          total: recalcItemTotal(current.unitPrice, newQty, current.customSupplement),
+          total: recalcItemTotal(
+            current.unitPrice,
+            newQty,
+            current.customSupplement
+          ),
         };
+
         return updated;
-      } else {
-        return [
-          ...prev,
-          {
-            cartItemId: itemKey,
-            productId: product.id,
-            productName: product.name,
-            basePrice: product.basePrice,
-            unitPrice: unitPrice,
-            quantity: 1,
-            options: options,
-            total: recalcItemTotal(unitPrice, 1, 0),
-            customSupplement: 0,
-          },
-        ];
       }
+
+      return [
+        ...prev,
+        {
+          cartItemId: itemKey,
+          productId: product.id,
+          productName: product.name,
+          basePrice: product.basePrice,
+          unitPrice,
+          quantity: 1,
+          options,
+          total: recalcItemTotal(unitPrice, 1, 0),
+          customSupplement: 0,
+        },
+      ];
     });
   };
 
@@ -196,10 +266,15 @@ export const CaisseView: React.FC<Props> = ({
           if (item.cartItemId === cartItemId) {
             const newQty = item.quantity + delta;
             if (newQty <= 0) return null;
+
             return {
               ...item,
               quantity: newQty,
-              total: recalcItemTotal(item.unitPrice, newQty, item.customSupplement),
+              total: recalcItemTotal(
+                item.unitPrice,
+                newQty,
+                item.customSupplement
+              ),
             };
           }
           return item;
@@ -209,10 +284,12 @@ export const CaisseView: React.FC<Props> = ({
   };
 
   const removeCartItem = (cartItemId: string) => {
-    setCartItems((prev) => prev.filter((item) => item.cartItemId !== cartItemId));
+    setCartItems((prev) =>
+      prev.filter((item) => item.cartItemId !== cartItemId)
+    );
   };
 
-  // --- Supplément libre : ouvre le keypad avec la valeur actuelle (0 si rien) ---
+  // Free supplement keypad
   const openSupplementKeypad = (cartItemId: string) => {
     const item = cartItems.find((c) => c.cartItemId === cartItemId);
     const current = Number(item?.customSupplement ?? 0);
@@ -227,11 +304,17 @@ export const CaisseView: React.FC<Props> = ({
 
   const validateSupplement = () => {
     if (!supplementTarget) return;
+
     const value = parseFloat(supplementValue) || 0;
-    const safe = Number.isFinite(value) && value > 0 ? Math.round(value * 100) / 100 : 0;
+    const safe =
+      Number.isFinite(value) && value > 0
+        ? Math.round(value * 100) / 100
+        : 0;
+
     setCartItems((prev) =>
       prev.map((item) => {
         if (item.cartItemId !== supplementTarget) return item;
+
         return {
           ...item,
           customSupplement: safe,
@@ -239,6 +322,7 @@ export const CaisseView: React.FC<Props> = ({
         };
       })
     );
+
     closeSupplementKeypad();
   };
 
@@ -254,10 +338,16 @@ export const CaisseView: React.FC<Props> = ({
 
   const handleAddCreditCustomer = () => {
     const c = credit.addCustomer(newCustName, newCustPhone);
+
     if (!c) {
-      alert(isArabic ? 'الاسم مطلوب أو الزبون موجود مسبقاً' : 'Nom requis ou client déjà existant');
+      alert(
+        isArabic
+          ? 'الاسم مطلوب أو الزبون موجود مسبقاً'
+          : 'Nom requis ou client déjà existant'
+      );
       return;
     }
+
     setCreditCustomers(credit.getCustomers());
     setCreditCustomerId(c.id);
     setNewCustName('');
@@ -265,13 +355,15 @@ export const CaisseView: React.FC<Props> = ({
     setShowNewCustomer(false);
   };
 
-  // Direct 1-Tap Validate & Print
+  // Validate and print order
   const handleValidateAndPrint = async (shouldPrint = true) => {
     if (cartItems.length === 0 || isCashInsufficient || isCreditMissing) return;
+
     setIsSubmitting(true);
 
     try {
-      const { orderNumber, seq } = storage.getNextOrderSequence(activeBusinessDate);
+      const { orderNumber, seq } =
+        storage.getNextOrderSequence(activeBusinessDate);
 
       const newOrder: Order = {
         id: `ord-${Date.now()}-${Math.random().toString(36).substring(2, 7)}`,
@@ -283,12 +375,18 @@ export const CaisseView: React.FC<Props> = ({
         paymentMethod,
         status: 'validee',
         subtotal,
-        deliveryFee: orderType === 'livraison' ? Number(deliveryFee || 0) : 0,
+        deliveryFee:
+          orderType === 'livraison' ? Number(deliveryFee || 0) : 0,
         total: finalTotal,
-        amountReceived: !payByCredit && numericTendered > 0 ? numericTendered : undefined,
-        changeReturned: !payByCredit && changeDue > 0 ? changeDue : undefined,
+        amountReceived:
+          !payByCredit && numericTendered > 0 ? numericTendered : undefined,
+        changeReturned:
+          !payByCredit && changeDue > 0 ? changeDue : undefined,
         ...(payByCredit
-          ? { customerId: creditCustomerId, customerName: selectedCreditCustomer?.name }
+          ? {
+              customerId: creditCustomerId,
+              customerName: selectedCreditCustomer?.name,
+            }
           : {}),
         tableNumber: orderType === 'sur_place' ? tableNumber : undefined,
         printed: false,
@@ -302,32 +400,39 @@ export const CaisseView: React.FC<Props> = ({
           total: ci.total,
           selectedSize: ci.options.size,
           extras: ci.options.extras.map((e) => e.name),
-          customSupplement: ci.customSupplement && ci.customSupplement > 0 ? ci.customSupplement : undefined,
+          customSupplement:
+            ci.customSupplement && ci.customSupplement > 0
+              ? ci.customSupplement
+              : undefined,
         })),
       };
 
-      // 1. Save order to permanent database
+      // 1. Save order
       await storage.saveOrder(newOrder);
       onOrderCreated(newOrder);
 
-      // 2. Direct silent print without popups/confirmation
+      // 2. Print order if requested
       if (shouldPrint) {
         const printResult = await ThermalPrinterService.printOrder(newOrder);
 
         if (!printResult.success) {
-          // If printer fails: do NOT delete order; show error with retry
           setPrintFailureOrder(newOrder);
-          setPrintErrorMessage(printResult.error || "Imprimante non connectée ou hors tension.");
+          setPrintErrorMessage(
+            printResult.error ||
+              'Imprimante non connectée ou hors tension.'
+          );
           clearCart();
           setIsSubmitting(false);
           return;
         } else {
-          setNotificationMsg(`${t.ticketSentNotification} (#${newOrder.orderNumber})`);
+          setNotificationMsg(
+            `${t.ticketSentNotification} (#${newOrder.orderNumber})`
+          );
           setTimeout(() => setNotificationMsg(null), 2500);
         }
       }
 
-      // 3. Clean caisse immediately for next order
+      // 3. Clear cart for the next order
       clearCart();
     } catch (err) {
       console.error('Erreur validation commande:', err);
@@ -338,13 +443,19 @@ export const CaisseView: React.FC<Props> = ({
 
   const handleRetryPrint = async () => {
     if (!printFailureOrder) return;
+
     const res = await ThermalPrinterService.printOrder(printFailureOrder);
+
     if (res.success) {
       setPrintFailureOrder(null);
-      setNotificationMsg(`${t.ticketSentNotification} (#${printFailureOrder.orderNumber})`);
+      setNotificationMsg(
+        `${t.ticketSentNotification} (#${printFailureOrder.orderNumber})`
+      );
       setTimeout(() => setNotificationMsg(null), 2500);
     } else {
-      setPrintErrorMessage(res.error || 'Nouvel échec de connexion à la tête thermique.');
+      setPrintErrorMessage(
+        res.error || 'Nouvel échec de connexion à la tête thermique.'
+      );
     }
   };
 
@@ -358,14 +469,21 @@ export const CaisseView: React.FC<Props> = ({
         </div>
       )}
 
-      {/* LEFT / CENTER: Categories & Product Selection (65% - 75% of screen) */}
+      {/* LEFT / CENTER: Categories & Product Selection */}
       <div className="flex-1 flex flex-col min-w-0 h-full border-r border-zinc-800/80 overflow-hidden">
-        {/* Top bar: Category search & article counts */}
+        {/* Top bar */}
         <div className="px-3.5 py-2.5 bg-zinc-900/40 border-b border-zinc-800/80 flex items-center justify-between gap-3 shrink-0">
-          <div className={`flex items-center gap-2 text-sm font-bold text-white min-w-0 transition-all ${isSidebarHidden ? 'ps-24' : ''}`}>
-            <span className="text-emerald-400 font-display truncate">{t.catalogTitle}</span>
+          <div
+            className={`flex items-center gap-2 text-sm font-bold text-white min-w-0 transition-all ${
+              isSidebarHidden ? 'ps-24' : ''
+            }`}
+          >
+            <span className="text-emerald-400 font-display truncate">
+              {t.catalogTitle}
+            </span>
             <span className="text-zinc-500 font-normal text-xs shrink-0 hidden sm:inline">
-              ({productsList.length} {t.availableArticles} • {categoriesList.length} {isArabic ? 'أصناف' : 'catégories'})
+              ({productsList.length} {t.availableArticles} • {categoriesList.length}{' '}
+              {isArabic ? 'أصناف' : 'catégories'})
             </span>
           </div>
 
@@ -389,11 +507,14 @@ export const CaisseView: React.FC<Props> = ({
           </div>
         </div>
 
-        {/* CATEGORY TILES: main screen, one big square per category */}
+        {/* Category tiles */}
         {!selectedCategoryId && !searchQuery.trim() ? (
           <div className="flex-1 overflow-y-auto p-3.5 grid grid-cols-3 lg:grid-cols-5 gap-2.5 content-start">
             {categoriesList.map((cat) => {
-              const count = productsList.filter((p) => p.categoryId === cat.id).length;
+              const count = productsList.filter(
+                (p) => p.categoryId === cat.id
+              ).length;
+
               const emojiMap: Record<string, string> = {
                 tacos: '🌮',
                 plats: '🍽️',
@@ -409,6 +530,7 @@ export const CaisseView: React.FC<Props> = ({
                 sandwich: '🥖',
                 pizza: '🍕',
               };
+
               return (
                 <button
                   key={cat.id}
@@ -419,7 +541,9 @@ export const CaisseView: React.FC<Props> = ({
                   }}
                   className="flex flex-col items-center justify-center gap-1.5 min-h-[7.5rem] bg-zinc-900 hover:bg-zinc-800 active:scale-95 border border-zinc-800 hover:border-emerald-500/60 rounded-2xl p-3 transition-all duration-150 shadow-md cursor-pointer"
                 >
-                  <span className="text-4xl leading-none">{emojiMap[cat.id] || cat.icon || '🍴'}</span>
+                  <span className="text-4xl leading-none">
+                    {emojiMap[cat.id] || cat.icon || '🍴'}
+                  </span>
                   <span className="font-display font-black text-sm md:text-base text-white uppercase tracking-wide text-center">
                     {cat.name}
                   </span>
@@ -432,107 +556,113 @@ export const CaisseView: React.FC<Props> = ({
           </div>
         ) : (
           <>
-        {/* Category Header Label */}
-        <div className="px-3.5 py-1.5 bg-zinc-900/30 flex items-center justify-between border-b border-zinc-800/40 text-xs shrink-0">
-          <div className="text-zinc-400 flex items-center gap-3">
-            <button
-              type="button"
-              onClick={() => {
-                setSelectedCategoryId(null);
-                setSearchQuery('');
-              }}
-              className="px-3 py-1.5 rounded-lg bg-emerald-500 text-zinc-950 font-bold text-xs cursor-pointer hover:bg-emerald-400 transition-colors"
-            >
-              ← {isArabic ? 'رجوع' : 'Retour'}
-            </button>
-            <span>
-            {t.displayingCategory}{' '}
-            <strong className="text-white">
-              {searchQuery
-                ? `"${searchQuery}"`
-                : categoriesList.find((c) => c.id === selectedCategoryId)?.name}
-            </strong>
-            </span>
-          </div>
-          <div className="text-zinc-400 font-mono text-[11px]">
-            {currentCategoryProducts.length} {t.availableArticles}
-          </div>
-        </div>
-
-        {/* PRODUCTS GRID: Displays only products for the selected category */}
-        <div className="flex-1 overflow-y-auto p-3.5 grid grid-cols-2 sm:grid-cols-2 md:grid-cols-3 lg:grid-cols-3 xl:grid-cols-4 2xl:grid-cols-5 gap-3 content-start">
-          {currentCategoryProducts.map((product) => {
-            const image =
-              (product as { image?: string }).image || getProductImage(product.categoryId, product.name);
-            const fritesOption = product.extras?.find((e) => e.id === 'extra-frites');
-
-            return (
-              <button
-                key={product.id}
-                type="button"
-                onClick={() => handleProductClick(product)}
-                className="group flex flex-col bg-zinc-900 hover:bg-zinc-850 active:scale-95 border border-zinc-800 hover:border-emerald-500/60 rounded-2xl text-left transition-all duration-150 shadow-md overflow-hidden cursor-pointer"
-              >
-                {/* Product photo */}
-                <div className="relative w-full h-28 md:h-32 bg-zinc-800 overflow-hidden">
-                  <img
-                    src={image}
-                    alt={product.name}
-                    className="w-full h-full object-cover group-hover:scale-105 transition-transform duration-300"
-                    loading="lazy"
-                  />
-                  {product.hasSizes && (
-                    <span className="absolute top-2 right-2 text-[10px] bg-white/90 text-zinc-100 px-1.5 py-0.5 rounded font-mono font-bold shadow">
-                      S / G
-                    </span>
-                  )}
-                </div>
-
-                {/* Name, extras hint, price */}
-                <div className="flex flex-col flex-1 p-2.5 gap-1">
-                  <div className="font-bold text-xs md:text-sm text-zinc-100 group-hover:text-emerald-300 transition-colors line-clamp-2 leading-snug">
-                    {product.name}
-                  </div>
-
-                  <div className="text-[11px] text-zinc-400 min-h-[1rem]">
-                    {fritesOption ? `+ ${isArabic ? 'فريت' : 'Frites'} (${fritesOption.price} DH)` : ''}
-                  </div>
-
-                  <div className="flex items-end justify-between pt-1.5 border-t border-zinc-800/60 mt-auto w-full">
-                    <div className="flex items-baseline gap-1">
-                      <span className="text-lg md:text-xl font-black text-emerald-400 font-display">
-                        {product.basePrice}
-                      </span>
-                      <span className="text-xs font-bold text-emerald-500">DH</span>
-                    </div>
-
-                    <div className="w-7 h-7 md:w-8 md:h-8 rounded-xl bg-zinc-800 group-hover:bg-emerald-500 group-hover:text-zinc-950 text-zinc-300 flex items-center justify-center transition-all shadow-xs">
-                      <Plus className="w-4 h-4 stroke-[3]" />
-                    </div>
-                  </div>
-                </div>
-              </button>
-            );
-          })}
-
-          {currentCategoryProducts.length === 0 && (
-            <div className="col-span-full py-16 text-center text-zinc-500">
-              {t.noProductsFound}
+            <div className="px-3.5 py-1.5 bg-zinc-900/30 flex items-center justify-between border-b border-zinc-800/40 text-xs shrink-0">
+              <div className="text-zinc-400 flex items-center gap-3">
+                <button
+                  type="button"
+                  onClick={() => {
+                    setSelectedCategoryId(null);
+                    setSearchQuery('');
+                  }}
+                  className="px-3 py-1.5 rounded-lg bg-emerald-500 text-zinc-950 font-bold text-xs cursor-pointer hover:bg-emerald-400 transition-colors"
+                >
+                  ← {isArabic ? 'رجوع' : 'Retour'}
+                </button>
+                <span>
+                  {t.displayingCategory}{' '}
+                  <strong className="text-white">
+                    {searchQuery
+                      ? `"${searchQuery}"`
+                      : categoriesList.find(
+                          (c) => c.id === selectedCategoryId
+                        )?.name}
+                  </strong>
+                </span>
+              </div>
+              <div className="text-zinc-400 font-mono text-[11px]">
+                {currentCategoryProducts.length} {t.availableArticles}
+              </div>
             </div>
-          )}
-        </div>
+
+            {/* Products grid */}
+            <div className="flex-1 overflow-y-auto p-3.5 grid grid-cols-2 sm:grid-cols-2 md:grid-cols-3 lg:grid-cols-3 xl:grid-cols-4 2xl:grid-cols-5 gap-3 content-start">
+              {currentCategoryProducts.map((product) => {
+                const image =
+                  (product as { image?: string }).image ||
+                  getProductImage(product.categoryId, product.name);
+                const fritesOption = product.extras?.find(
+                  (e) => e.id === 'extra-frites'
+                );
+
+                return (
+                  <button
+                    key={product.id}
+                    type="button"
+                    onClick={() => handleProductClick(product)}
+                    className="group flex flex-col bg-zinc-900 hover:bg-zinc-850 active:scale-95 border border-zinc-800 hover:border-emerald-500/60 rounded-2xl text-left transition-all duration-150 shadow-md overflow-hidden cursor-pointer"
+                  >
+                    <div className="relative w-full h-28 md:h-32 bg-zinc-800 overflow-hidden">
+                      <img
+                        src={image}
+                        alt={product.name}
+                        className="w-full h-full object-cover group-hover:scale-105 transition-transform duration-300"
+                        loading="lazy"
+                      />
+                      {product.hasSizes && (
+                        <span className="absolute top-2 right-2 text-[10px] bg-white/90 text-zinc-100 px-1.5 py-0.5 rounded font-mono font-bold shadow">
+                          S / G
+                        </span>
+                      )}
+                    </div>
+
+                    <div className="flex flex-col flex-1 p-2.5 gap-1">
+                      <div className="font-bold text-xs md:text-sm text-zinc-100 group-hover:text-emerald-300 transition-colors line-clamp-2 leading-snug">
+                        {product.name}
+                      </div>
+                      <div className="text-[11px] text-zinc-400 min-h-[1rem]">
+                        {fritesOption
+                          ? `+ ${isArabic ? 'فريت' : 'Frites'} (${fritesOption.price} DH)`
+                          : ''}
+                      </div>
+
+                      <div className="flex items-end justify-between pt-1.5 border-t border-zinc-800/60 mt-auto w-full">
+                        <div className="flex items-baseline gap-1">
+                          <span className="text-lg md:text-xl font-black text-emerald-400 font-display">
+                            {product.basePrice}
+                          </span>
+                          <span className="text-xs font-bold text-emerald-500">
+                            DH
+                          </span>
+                        </div>
+                        <div className="w-7 h-7 md:w-8 md:h-8 rounded-xl bg-zinc-800 group-hover:bg-emerald-500 group-hover:text-zinc-950 text-zinc-300 flex items-center justify-center transition-all shadow-xs">
+                          <Plus className="w-4 h-4 stroke-[3]" />
+                        </div>
+                      </div>
+                    </div>
+                  </button>
+                );
+              })}
+
+              {currentCategoryProducts.length === 0 && (
+                <div className="col-span-full py-16 text-center text-zinc-500">
+                  {t.noProductsFound}
+                </div>
+              )}
+            </div>
           </>
         )}
       </div>
 
-      {/* RIGHT SIDE: ORDER CART (Votre Commande) - Compact & Touch-optimized (25% - 35%) */}
+      {/* RIGHT SIDE: ORDER CART */}
       <div className="w-[330px] md:w-[350px] lg:w-[380px] xl:w-[410px] max-w-[38%] min-w-[310px] bg-zinc-900 border-l border-zinc-800 flex flex-col h-full shrink-0 select-none shadow-2xl overflow-hidden">
-        {/* Cart Top Header (Compact) */}
         <div className="px-3 py-2 border-b border-zinc-800 bg-zinc-900 flex items-center justify-between shrink-0">
           <div className="flex items-center gap-2">
-            <h2 className="font-bold text-white text-sm lg:text-base">{t.cartTitle}</h2>
+            <h2 className="font-bold text-white text-sm lg:text-base">
+              {t.cartTitle}
+            </h2>
             <span className="text-[11px] font-mono bg-emerald-950/90 text-emerald-400 px-2 py-0.5 rounded-full border border-emerald-800/50 font-bold">
-              {cartItems.reduce((acc, i) => acc + i.quantity, 0)} {t.articlesCount}
+              {cartItems.reduce((acc, i) => acc + i.quantity, 0)}{' '}
+              {t.articlesCount}
             </span>
           </div>
 
@@ -547,9 +677,8 @@ export const CaisseView: React.FC<Props> = ({
           )}
         </div>
 
-        {/* Cart Order Types & Compact Configuration */}
+        {/* Order type selector */}
         <div className="p-2.5 bg-zinc-950/70 border-b border-zinc-800 shrink-0 space-y-2">
-          {/* 3 Order Type Buttons (Compact) */}
           <div className="grid grid-cols-3 gap-1.5">
             <button
               type="button"
@@ -591,7 +720,6 @@ export const CaisseView: React.FC<Props> = ({
             </button>
           </div>
 
-          {/* Conditional Order Type Details: Sur Place (Compact inline) */}
           {orderType === 'sur_place' && (
             <div className="flex items-center justify-between gap-2 bg-zinc-900/90 px-2.5 py-1.5 rounded-xl border border-zinc-800/90 text-xs">
               <div className="flex items-center gap-1.5 text-zinc-400 font-medium">
@@ -612,10 +740,11 @@ export const CaisseView: React.FC<Props> = ({
             </div>
           )}
 
-          {/* Conditional Order Type Details: Livraison - delivery fee choice (8 / 10 / 15 DH) */}
           {orderType === 'livraison' && (
             <div className="bg-zinc-900/90 p-2 rounded-xl border border-zinc-800/90 text-xs space-y-1.5">
-              <div className="text-[11px] text-zinc-400 px-0.5">{t.deliveryFeeLabel}</div>
+              <div className="text-[11px] text-zinc-400 px-0.5">
+                {t.deliveryFeeLabel}
+              </div>
               <div className="grid grid-cols-3 gap-1.5">
                 {deliveryFeeOptions.map((fee) => (
                   <button
@@ -636,10 +765,11 @@ export const CaisseView: React.FC<Props> = ({
           )}
         </div>
 
-        {/* Cart Items List: Independently Scrollable Zone */}
+        {/* Cart items */}
         <div className="flex-1 overflow-y-auto min-h-0 p-2 space-y-1.5 custom-scrollbar">
           {cartItems.map((item) => {
             const supp = Number(item.customSupplement ?? 0);
+
             return (
               <div
                 key={item.cartItemId}
@@ -659,11 +789,11 @@ export const CaisseView: React.FC<Props> = ({
                       </span>
                     )}
                   </div>
+
                   <div className="text-[10px] text-zinc-400 font-mono mt-0.5">
                     {item.unitPrice} DH / u
                   </div>
 
-                  {/* Supplément libre : bouton d'édition */}
                   <div className="flex items-center gap-1 mt-1">
                     <button
                       type="button"
@@ -673,10 +803,16 @@ export const CaisseView: React.FC<Props> = ({
                           ? 'bg-amber-500/20 text-amber-300 border-amber-500/60 hover:bg-amber-500/30'
                           : 'bg-zinc-900 text-zinc-400 border-zinc-700/80 hover:text-amber-300 hover:border-amber-500/40'
                       }`}
-                      title={isArabic ? 'إضافة مبلغ حر' : 'Ajouter un supplément libre'}
+                      title={
+                        isArabic ? 'إضافة مبلغ حر' : 'Ajouter un supplément libre'
+                      }
                     >
                       <Coins className="w-2.5 h-2.5 inline mr-0.5" />
-                      {supp > 0 ? `+ Supplément ${supp.toFixed(2)} DH` : (isArabic ? '+ إضافة' : '+ Supplément')}
+                      {supp > 0
+                        ? `+ Supplément ${supp.toFixed(2)} DH`
+                        : isArabic
+                          ? '+ إضافة'
+                          : '+ Supplément'}
                     </button>
                   </div>
                 </div>
@@ -729,9 +865,8 @@ export const CaisseView: React.FC<Props> = ({
           )}
         </div>
 
-        {/* Payment Methods & Totals Footer (Fixed / Sticky at bottom) */}
+        {/* Payment methods and totals */}
         <div className="shrink-0 bg-zinc-950 border-t border-zinc-800/90 p-2.5 space-y-2">
-          {/* Payment mode: Espèces / Crédit */}
           <div className="flex gap-1.5">
             <button
               type="button"
@@ -744,6 +879,7 @@ export const CaisseView: React.FC<Props> = ({
             >
               {isArabic ? 'نقداً' : 'Espèces'}
             </button>
+
             <button
               type="button"
               onClick={() => setPayByCredit(true)}
@@ -755,6 +891,7 @@ export const CaisseView: React.FC<Props> = ({
             >
               {isArabic ? 'كريدي' : 'Crédit'}
             </button>
+
             <button
               type="button"
               onClick={() => setShowCreditScreen(true)}
@@ -774,7 +911,9 @@ export const CaisseView: React.FC<Props> = ({
                   onChange={(e) => setCreditCustomerId(e.target.value)}
                   className="flex-1 min-w-0 bg-zinc-950 border border-zinc-700 rounded-lg px-2 py-1.5 text-xs text-white"
                 >
-                  <option value="">{isArabic ? 'اختر الزبون' : 'Choisir le client'}</option>
+                  <option value="">
+                    {isArabic ? 'اختر الزبون' : 'Choisir le client'}
+                  </option>
                   {creditCustomers.map((c) => (
                     <option key={c.id} value={c.id}>
                       {c.name}
@@ -782,6 +921,7 @@ export const CaisseView: React.FC<Props> = ({
                     </option>
                   ))}
                 </select>
+
                 <button
                   type="button"
                   onClick={() => setShowNewCustomer((v) => !v)}
@@ -819,35 +959,50 @@ export const CaisseView: React.FC<Props> = ({
 
               {selectedCreditCustomer ? (
                 <div className="flex items-center justify-between text-[11px] font-mono text-zinc-300 pt-0.5">
-                  <span>{isArabic ? 'دينه الحالي:' : 'Dette actuelle :'} {creditBalanceBefore} DH</span>
+                  <span>
+                    {isArabic ? 'دينه الحالي:' : 'Dette actuelle :'}{' '}
+                    {creditBalanceBefore} DH
+                  </span>
                   <span className="text-amber-400 font-bold">
-                    → {Math.round((creditBalanceBefore + finalTotal) * 100) / 100} DH
+                    →{' '}
+                    {Math.round((creditBalanceBefore + finalTotal) * 100) /
+                      100}{' '}
+                    DH
                   </span>
                 </div>
               ) : (
                 <div className="text-[10px] text-amber-300/80 text-center">
-                  {isArabic ? 'يجب اختيار الزبون لتسجيل الكريدي' : 'Choisissez un client pour enregistrer le crédit'}
+                  {isArabic
+                    ? 'يجب اختيار الزبون لتسجيل الكريدي'
+                    : 'Choisissez un client pour enregistrer le crédit'}
                 </div>
               )}
             </div>
           )}
 
-          {/* Cash calculator (Compact & only if especes & items in cart) */}
+          {/* Cash calculator */}
           {cartItems.length > 0 && !payByCredit && (
             <div className="p-2 bg-zinc-900/90 rounded-xl border border-zinc-800/90 text-xs space-y-1.5">
               <div className="flex items-center justify-between gap-1">
-                <span className="text-[11px] text-zinc-400 truncate">{t.amountReceivedLabel}</span>
+                <span className="text-[11px] text-zinc-400 truncate">
+                  {t.amountReceivedLabel}
+                </span>
                 <button
                   type="button"
                   onClick={() => setActiveKeypad('cash')}
                   className="bg-zinc-950 hover:bg-zinc-850 text-white font-mono font-black text-xs px-2.5 py-1 rounded-lg border border-zinc-700/80 flex items-center gap-1.5 cursor-pointer"
                 >
                   <Hash className="w-3 h-3 text-emerald-400" />
-                  <span>{cashTendered ? `${cashTendered} DH` : (isArabic ? 'إدخال المبلغ' : 'Saisir')}</span>
+                  <span>
+                    {cashTendered
+                      ? `${cashTendered} DH`
+                      : isArabic
+                        ? 'إدخال المبلغ'
+                        : 'Saisir'}
+                  </span>
                 </button>
               </div>
 
-              {/* Quick shortcuts */}
               <div className="flex gap-1 justify-end">
                 {[50, 100, 200].map((amt) => (
                   <button
@@ -868,11 +1023,12 @@ export const CaisseView: React.FC<Props> = ({
                 </button>
               </div>
 
-              {/* Change Due or Insufficient warning */}
               {numericTendered >= finalTotal && numericTendered > 0 && (
                 <div className="flex items-center justify-between pt-1 border-t border-zinc-800/80 text-emerald-400 font-bold text-xs">
                   <span className="text-[11px]">{t.changeDueLabel}</span>
-                  <span className="font-mono text-sm font-black">{changeDue.toFixed(2)} DH</span>
+                  <span className="font-mono text-sm font-black">
+                    {changeDue.toFixed(2)} DH
+                  </span>
                 </div>
               )}
 
@@ -884,16 +1040,78 @@ export const CaisseView: React.FC<Props> = ({
             </div>
           )}
 
-          {/* Totals Summary */}
+          {/* DAILY EXTRA AMOUNT - separate from the order */}
+          <div className="p-2 bg-zinc-900/90 rounded-xl border border-amber-800/50 space-y-1.5">
+            <label
+              htmlFor="daily-extra-amount"
+              className="block text-xs font-bold text-amber-300"
+            >
+              {isArabic
+                ? 'المبلغ الإضافي ديال النهار'
+                : 'Montant supplémentaire du jour'}
+            </label>
+
+            <div className="flex items-center gap-2">
+              <input
+                id="daily-extra-amount"
+                type="number"
+                min="0"
+                step="0.01"
+                value={extraAmountInput}
+                onChange={(e) => {
+                  setExtraAmountInput(e.target.value);
+                  setExtraAmountMessage('');
+                  setExtraAmountSaved(false);
+                }}
+                className="flex-1 min-w-0 w-full bg-zinc-950 border border-zinc-700 rounded-lg px-3 py-2 text-sm text-white font-mono focus:outline-none focus:border-amber-500"
+                placeholder="0"
+              />
+
+              <span className="text-xs font-bold text-amber-300">DH</span>
+
+              <button
+                type="button"
+                onClick={handleSaveExtraAmount}
+                className="px-3 py-2 rounded-lg bg-amber-500 hover:bg-amber-400 text-zinc-950 text-xs font-bold whitespace-nowrap"
+              >
+                {isArabic ? 'حفظ' : 'Enregistrer'}
+              </button>
+            </div>
+
+            {extraAmountMessage && (
+              <p
+                className={`text-[11px] ${
+                  extraAmountSaved ? 'text-emerald-400' : 'text-amber-300'
+                }`}
+              >
+                {extraAmountMessage}
+              </p>
+            )}
+
+            <p className="text-[10px] text-zinc-500">
+              {isArabic
+                ? 'هاد المبلغ كيتسجل فالتقرير اليومي وما كيتزادش لثمن الطلبية.'
+                : 'Ce montant est séparé des commandes et sera ajouté au rapport journalier.'}
+            </p>
+          </div>
+
+          {/* Order totals - extra amount is not included here */}
           <div className="pt-1.5 border-t border-zinc-800/80 text-xs space-y-0.5">
             {orderType === 'livraison' && (
               <div className="flex justify-between text-zinc-400 text-[11px] font-mono">
-                <span>{t.subtotalArticles}: {subtotal.toFixed(2)} DH</span>
-                <span>{t.deliveryFeeLabel}: {deliveryFee} DH</span>
+                <span>
+                  {t.subtotalArticles}: {subtotal.toFixed(2)} DH
+                </span>
+                <span>
+                  {t.deliveryFeeLabel}: {deliveryFee} DH
+                </span>
               </div>
             )}
+
             <div className="flex justify-between items-baseline text-white font-bold">
-              <span className="text-xs uppercase tracking-wider font-semibold text-zinc-300">{t.totalToPay}</span>
+              <span className="text-xs uppercase tracking-wider font-semibold text-zinc-300">
+                {t.totalToPay}
+              </span>
               <div className="flex items-baseline gap-1">
                 <span className="text-2xl font-black text-emerald-400 font-display">
                   {finalTotal.toFixed(2)}
@@ -903,11 +1121,16 @@ export const CaisseView: React.FC<Props> = ({
             </div>
           </div>
 
-          {/* Action Buttons: 1-Tap Valider & Imprimer + Valider sans imprimer */}
+          {/* Order action buttons */}
           <div className="space-y-1.5 pt-0.5">
             <button
               type="button"
-              disabled={cartItems.length === 0 || isSubmitting || isCashInsufficient || isCreditMissing}
+              disabled={
+                cartItems.length === 0 ||
+                isSubmitting ||
+                isCashInsufficient ||
+                isCreditMissing
+              }
               onClick={() => handleValidateAndPrint(true)}
               className="w-full py-3 px-3 rounded-xl font-extrabold text-zinc-950 bg-emerald-400 hover:bg-emerald-300 disabled:opacity-30 disabled:pointer-events-none transition-all flex items-center justify-center gap-2 shadow-lg shadow-emerald-500/20 active:scale-98 text-sm uppercase tracking-wide cursor-pointer"
             >
@@ -917,7 +1140,12 @@ export const CaisseView: React.FC<Props> = ({
 
             <button
               type="button"
-              disabled={cartItems.length === 0 || isSubmitting || isCashInsufficient || isCreditMissing}
+              disabled={
+                cartItems.length === 0 ||
+                isSubmitting ||
+                isCashInsufficient ||
+                isCreditMissing
+              }
               onClick={() => handleValidateAndPrint(false)}
               className="w-full py-1.5 px-2 rounded-lg text-xs font-semibold text-zinc-400 hover:text-white bg-zinc-900 hover:bg-zinc-850 disabled:opacity-30 disabled:pointer-events-none border border-zinc-800/80 transition-colors flex items-center justify-center gap-1.5 cursor-pointer"
             >
@@ -938,7 +1166,7 @@ export const CaisseView: React.FC<Props> = ({
         />
       )}
 
-      {/* Reusable Touch NumericKeypad for Cash Tendered */}
+      {/* Cash keypad */}
       {activeKeypad === 'cash' && (
         <NumericKeypad
           title={t.keypadTitleAmount}
@@ -952,7 +1180,7 @@ export const CaisseView: React.FC<Props> = ({
         />
       )}
 
-      {/* NumericKeypad pour le supplément libre d'un article */}
+      {/* Free supplement keypad */}
       {supplementTarget && (
         <NumericKeypad
           title={isArabic ? 'إضافة مبلغ حر' : 'Supplément libre'}
@@ -965,7 +1193,7 @@ export const CaisseView: React.FC<Props> = ({
         />
       )}
 
-      {/* Product Options Modal (For Pizza Sizes S/G and Frites) */}
+      {/* Product options modal */}
       {productForOptions && (
         <ProductOptionsModal
           product={productForOptions}
@@ -977,7 +1205,7 @@ export const CaisseView: React.FC<Props> = ({
         />
       )}
 
-      {/* Print Failure Modal with Retry */}
+      {/* Print failure modal */}
       {printFailureOrder && (
         <PrintFailureModal
           order={printFailureOrder}
