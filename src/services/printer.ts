@@ -195,7 +195,14 @@ export class ThermalPrinterService {
    * Each slip is printed as its own piece, so the printer cuts between them.
    */
   public static buildOrderSlips(order: Order, settings: PrinterSettings): TextRow[][] {
-    const { dateStr, timeStr } = this.formatDateTime(order.createdAt);
+    const { dateStr: realDateStr, timeStr } = this.formatDateTime(order.createdAt);
+    // Business day date (kept fixed until the cashier closes the day). Falls back to the real date.
+    const rawBusinessDate = (order as unknown as { businessDate?: string }).businessDate;
+    const dateStr = (() => {
+      if (!rawBusinessDate) return realDateStr;
+      const m = /^(\d{4})-(\d{2})-(\d{2})/.exec(rawBusinessDate);
+      return m ? `${m[3]}/${m[2]}/${m[1]}` : String(rawBusinessDate);
+    })();
     const c = this.getCols(settings);
     const sep = '-'.repeat(c);
     const isCancelled = order.status === 'annulee';
@@ -256,6 +263,7 @@ export class ThermalPrinterService {
 
     receipt.push(sep);
     receipt.push(this.lr('Commande :', String(order.orderNumber), c));
+    receipt.push(this.lr('Date :', `${dateStr}  ${timeStr}`, c));
     receipt.push(sep);
 
     order.items.forEach((item, index) => {
@@ -291,11 +299,8 @@ export class ThermalPrinterService {
       kitchen.push(sep);
       kitchen.push(this.center('Ticket Cuisine', c));
       kitchen.push(sep);
-      // Order number, big (double width + double height) so the kitchen can read it at a glance
-      kitchen.push({
-        big: this.center(`COMMANDE ${order.orderNumber}`, this.bigCols(c)),
-        size: 0x11,
-      });
+      // Order number: normal small text
+      kitchen.push(this.center(`Commande ${order.orderNumber}`, c));
       kitchen.push(sep);
 
       order.items.forEach((item) => {
