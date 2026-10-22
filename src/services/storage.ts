@@ -1,6 +1,7 @@
 import { Order, PrinterSettings, DailyReport, ProductCustomization } from '../types/pos';
 import { PRODUCTS, Product, ProductExtraOption } from '../data/products';
 import { I18nService, AppLanguage } from './i18n';
+import { getBusinessDateString, closeBusinessDay, getClosedDays, ClosedDay } from './businessDate';
 
 // Use clean v2 keys ensuring 0 seed / fake orders on launch
 const STORAGE_ORDERS_KEY = 'restaurant_pos_live_orders_v2';
@@ -10,23 +11,15 @@ const STORAGE_CUSTOM_PRODUCTS_KEY = 'restaurant_pos_custom_products_v2';
 const STORAGE_TABLES_KEY = 'restaurant_pos_tables_v2';
 const STORAGE_BRAND_KEY = 'restaurant_pos_brand_v2';
 
-/**
- * The working day starts at this hour (computer clock, 24h).
- * An order made at 01:30 at night still belongs to the PREVIOUS day.
- * Change this number if your restaurant closes later/earlier.
- */
+/** Kept exported because other files may import it. The day no longer changes with the clock. */
 export const BUSINESS_DAY_START_HOUR = 5;
 
 /**
- * The current working day, computed automatically from the computer clock:
- * the calendar date of (now - BUSINESS_DAY_START_HOUR hours), as YYYY-MM-DD.
+ * The current working day. It stays fixed until the owner presses
+ * "Clôturer la journée" (see businessDate.ts).
  */
 export function getBusinessDateNow(now: Date = new Date()): string {
-  const shifted = new Date(now.getTime() - BUSINESS_DAY_START_HOUR * 60 * 60 * 1000);
-  const year = shifted.getFullYear();
-  const month = String(shifted.getMonth() + 1).padStart(2, '0');
-  const day = String(shifted.getDate()).padStart(2, '0');
-  return `${year}-${month}-${day}`;
+  return getBusinessDateString(now);
 }
 
 /** "Today" for the whole app = the current working day. */
@@ -200,6 +193,38 @@ class StorageService {
     });
 
     return report;
+  }
+
+  // ================= CLOSE DAY (CLÔTURE) =================
+  /**
+   * Closes the open working day: saves a snapshot of its report in the archive
+   * and starts the next day. No order is deleted.
+   */
+  public closeDay(): { closedDate: string; nextDate: string } {
+    if (!this.isLoaded) this.init();
+    const openDate = getBusinessDateNow();
+    const report = this.getDailyReport(openDate);
+    return closeBusinessDay({
+      ordersCount: report.ordersCount,
+      totalGeneral: report.totalGeneral,
+      report,
+    });
+  }
+
+  public getClosedDays(): ClosedDay[] {
+    return getClosedDays();
+  }
+
+  /** Full backup (JSON text) of everything the app stores on this computer. */
+  public exportBackupJson(): string {
+    const data: Record<string, string | null> = {};
+    if (typeof window !== 'undefined') {
+      for (let i = 0; i < localStorage.length; i++) {
+        const key = localStorage.key(i);
+        if (key && key.startsWith('restaurant_pos_')) data[key] = localStorage.getItem(key);
+      }
+    }
+    return JSON.stringify({ exportedAt: new Date().toISOString(), data }, null, 2);
   }
 
   // ================= BRAND / COMMERCE NAME =================
