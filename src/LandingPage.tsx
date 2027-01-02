@@ -7,7 +7,7 @@ import {
   ArrowDownToLine,
 } from "lucide-react";
 
-const DOWNLOAD_URL = "https://drive.google.com/uc?export=download&id=1AC0q20WdkVcyyYYUAckXIDtq9h5Y_v3D";
+const DOWNLOAD_URL = "https://drive.google.com/uc?export=download&id=1v6WXq4EXZR_abH_tK3ZtitEPMUz3WpjK";
 
 export default function LandingPage() {
   return (
