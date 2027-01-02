@@ -106,9 +106,14 @@ export default function LandingPage() {
         </section>
       </main>
 
-      <footer className="text-center py-6 text-sm border-t border-white/10" style={{ color: "#94A3B8" }}>
-        © 2027 Restaurant Caisse POS
-      </footer>
-    </div>
-  );
-}
+     <footer className="text-center px-6 py-8 border-t border-white/10">
+  <p className="text-base" style={{ color: "#CBD5E1" }}>
+    تصميم وتطوير{" "}
+    <span className="font-extrabold" style={{ color: "#2DD4BF" }}>
+      ياسين مسامح
+    </span>
+  </p>
+  <p className="mt-2 text-sm" style={{ color: "#64748B" }}>
+    © 2027 Restaurant Caisse POS · جميع الحقوق محفوظة
+  </p>
+</footer>
