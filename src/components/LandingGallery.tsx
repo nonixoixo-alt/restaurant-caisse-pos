@@ -3,7 +3,7 @@ import { useEffect, useRef, useState } from "react";
 
 // Picks up pos-01 … pos-13 from the folder. Missing files are simply skipped.
 const files = import.meta.glob<string>(
-  "./assets/landing-gallery/pos-*.{png,jpg,jpeg,webp}",
+  "../assets/landing-gallery/pos-*.{png,jpg,jpeg,webp}",
   { eager: true, import: "default" }
 );
 const images = Object.keys(files).sort().map((path) => files[path]);
