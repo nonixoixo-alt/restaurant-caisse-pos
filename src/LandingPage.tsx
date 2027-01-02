@@ -6,6 +6,7 @@ import {
   ShieldCheck,
   ArrowDownToLine,
 } from "lucide-react";
+import LandingGallery from "./components/LandingGallery";
 
 const DOWNLOAD_URL = "https://drive.google.com/uc?export=download&id=1v6WXq4EXZR_abH_tK3ZtitEPMUz3WpjK";
 
@@ -125,6 +126,8 @@ export default function LandingPage() {
         </div>
 
       </main>
+
+      <LandingGallery />
 
       <footer className="border-t border-white/10 text-center py-7 text-gray-500 text-sm">
         © 2027 Restaurant Caisse POS. All rights reserved.
