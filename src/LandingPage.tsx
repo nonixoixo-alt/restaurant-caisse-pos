@@ -117,3 +117,6 @@ export default function LandingPage() {
     © 2027 Restaurant Caisse POS · جميع الحقوق محفوظة
   </p>
 </footer>
+</div>
+  );
+}
