@@ -12,7 +12,7 @@ const DOWNLOAD_URL = "https://drive.google.com/uc?export=download&id=1v6WXq4EXZR
 
 export default function LandingPage() {
   return (
-    <div dir="rtl" className="min-h-screen bg-[#090D14] text-white">
+    <div dir="rtl" className="h-screen overflow-y-auto bg-[#090D14] text-white">
 
       <header className="flex items-center justify-between px-6 md:px-16 py-6 border-b border-white/10">
         <div className="text-xl font-extrabold tracking-tight">
